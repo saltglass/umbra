@@ -1,0 +1,21 @@
+# Live reload for the Go server during `just dev`: rebuilds and restarts on
+# changes to .go files. The Vite dev server (port 7979) forwards API calls
+# to this server on port 7980.
+root = "."
+# Its own folder: clean_on_exit deletes this whole folder, so it must not
+# be tmp/ (that holds `just load` results and `just demo` data).
+tmp_dir = "tmp/air"
+
+[build]
+  cmd = "go build -o ./tmp/air/umbra ./cmd/umbra"
+  entrypoint = ["./tmp/air/umbra", "serve"]
+  include_ext = ["go", "sql"]
+  exclude_dir = ["web", "tmp", "data", "bin", "internal/ui/dist"]
+  exclude_regex = ["_test\\.go$"]
+  delay = 300
+
+[log]
+  main_only = true
+
+[misc]
+  clean_on_exit = true

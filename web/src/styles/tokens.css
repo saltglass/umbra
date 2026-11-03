@@ -1,0 +1,245 @@
+/*
+ * Umbra's theme tokens: every colour, gradient and shadow in the UI.
+ *
+ * A "look" is a preset: `paper` (the default) and `classic` (the violet
+ * look from the Claude Design canvas "Umbra Web UI"). The page says which
+ * with data-look on <html>; a person's Appearance settings (accent, fonts,
+ * corners) are applied on top by src/lib/look.ts, as inline custom
+ * properties on <html>, so this file holds only the presets.
+ *
+ * Each look has two palettes. Dark is the base; .light (on <html>)
+ * overrides it. Either palette also applies to any element marked .dark or
+ * .light inside a data-look page, so a page can show a piece in the other
+ * theme (the dev components page does). An element with a data-look of its
+ * own takes that look's palette, not its ancestor's, hence the :not(). A look is a new pair of blocks
+ * here, one entry in src/lib/look.ts, and nothing else.
+ *
+ * The gradient (--grad) is classic's: it is for the logo, progress bars of
+ * downloading torrents, the primary button and active states, and text on
+ * it is --ink, never white (white fails contrast on the cyan end). Paper
+ * has no gradient: its --grad is the accent, flat.
+ *
+ * --rule is the strong line (under the top bar and the list's header,
+ * above the detail panel), --rule-width its weight.
+ *
+ * Shape: besides colours, each look's base block sets how a few things are
+ * drawn, so a look stays one place to edit: section titles (--title-*:
+ * Paper's are serif italic, Classic's small capitals), column and field
+ * labels (--label-*), the sidebar and top bar grounds, the chosen sidebar
+ * item (--nav-*), the wordmark's size, the bars' ends (--bar-radius) and
+ * which colours mean down and up (--down, --up: Paper's downloading is its
+ * accent, as its progress line is; Classic's is the info blue).
+ * globals.css turns them into utilities (section-title, column-label,
+ * rule-t, rule-b). Fonts come from the person's choice (--ff-*), not here.
+ */
+
+/* ---------- Paper (default): warm paper, ink, vermilion ---------- */
+
+/* dark: warm charcoal */
+:root:not([data-look]),
+[data-look="paper"],
+[data-look="paper"] .dark:not([data-look]) {
+  --bg: #14120f;
+  --panel: #1b1813;
+  --panel-2: #211e18;
+  --raised: #272319;
+  --hover: rgba(255, 244, 220, 0.05);
+  --sel: rgba(255, 122, 89, 0.14);
+  --sel-line: #ff7a59;
+  --border: #2a261e;
+  --border-2: #3d3729;
+  --rule: #6a624f;
+  --fg: #f0eadc;
+  --fg-2: #bdb6a4;
+  --fg-3: #9d9684;
+  --accent: #ff7a59;
+  --accent-2: #f2b566;
+  --accent-text: #ff8f72;
+  --ink: #1a0f0b;
+  --grad: linear-gradient(90deg, var(--accent), var(--accent));
+  --ok: #5fd38d;
+  --ok-bg: rgba(95, 211, 141, 0.13);
+  --warn: #f2b566;
+  --warn-bg: rgba(242, 181, 102, 0.13);
+  --bad: #ff8a80;
+  --bad-bg: rgba(255, 138, 128, 0.13);
+  --bad-solid: #c62828;
+  --info: #7cc4ff;
+  --info-bg: rgba(124, 196, 255, 0.11);
+  --track: #2e2a20;
+  --seedbar: #4aa57a;
+  --shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  --scrim: rgba(8, 6, 3, 0.66);
+  --focus-ring: rgba(255, 122, 89, 0.28);
+  color-scheme: dark;
+
+  /* The look's shape, the same in both modes (see "Shape" at the top). */
+  --rule-width: 2px;
+  --title-style: italic;
+  --title-size: 18px;
+  --title-case: none;
+  --title-tracking: 0;
+  --title-color: var(--fg);
+  --label-case: uppercase;
+  --label-tracking: 0.08em;
+  --label-size: 11px;
+  --sidebar-bg: var(--panel-2);
+  --topbar-bg: var(--bg);
+  --nav-active-bg: transparent;
+  --nav-active-edge: transparent;
+  --nav-active-fg: var(--accent-text);
+  --nav-rule: var(--border);
+  --wordmark-size: 22px;
+  --bar-radius: 0;
+  --down: var(--accent-text);
+  --up: var(--info);
+  /* Its own fonts and corners (look.ts: presets.paper, cornerScales.sharp),
+     until a person's choices are applied over them. */
+  --ff-sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ff-display: "Newsreader", Georgia, "Times New Roman", serif;
+  --ff-mono: "Spline Sans Mono", ui-monospace, Menlo, Consolas, monospace;
+  --r-xs: 1px;
+  --r-sm: 2px;
+  --r-md: 3px;
+  --r-lg: 4px;
+  --r-xl: 6px;
+}
+
+/* light: paper and ink */
+:root:not([data-look]).light,
+[data-look="paper"].light,
+[data-look="paper"] .light:not([data-look]) {
+  --bg: #f3eee3;
+  --panel: #faf6ec;
+  --panel-2: #ece5d6;
+  --raised: #fffdf8;
+  --hover: rgba(27, 34, 51, 0.05);
+  --sel: rgba(200, 57, 26, 0.09);
+  --sel-line: #c8391a;
+  --border: #ddd5c4;
+  --border-2: #a79c84;
+  --rule: #1b2233;
+  --fg: #1b2233;
+  --fg-2: #3d4558;
+  --fg-3: #5e6578;
+  --accent: #c8391a;
+  --accent-2: #1f5fa8;
+  --accent-text: #b0300f;
+  --ink: #ffffff;
+  /* Declared again here: a custom property's var() is worked out where it's
+     declared, so a .light piece inside a dark page needs its own. */
+  --grad: linear-gradient(90deg, var(--accent), var(--accent));
+  --ok: #1c7448;
+  --ok-bg: rgba(28, 116, 72, 0.1);
+  --warn: #8f5500;
+  --warn-bg: rgba(143, 85, 0, 0.11);
+  --bad: #b3261e;
+  --bad-bg: rgba(179, 38, 30, 0.08);
+  --bad-solid: #b3261e;
+  --info: #1f5fa8;
+  --info-bg: rgba(31, 95, 168, 0.09);
+  --track: #ddd5c4;
+  --seedbar: #1f7a4d;
+  --shadow: 0 18px 50px rgba(60, 40, 10, 0.18);
+  --scrim: rgba(27, 34, 51, 0.38);
+  --focus-ring: rgba(200, 57, 26, 0.25);
+  color-scheme: light;
+}
+
+/* ---------- Classic: near-black violet, violet to cyan ---------- */
+
+[data-look="classic"],
+[data-look="classic"] .dark:not([data-look]) {
+  --bg: #07060b;
+  --panel: #0d0b14;
+  --panel-2: #13101c;
+  --raised: #1a1727;
+  --hover: rgba(255, 255, 255, 0.045);
+  --sel: rgba(139, 92, 246, 0.17);
+  --sel-line: #8b5cf6;
+  --border: #1f1c2d;
+  --border-2: #2d2943;
+  --fg: #ece9f6;
+  --fg-2: #aaa6be;
+  --fg-3: #8c88a1;
+  --accent: #8b5cf6;
+  --accent-2: #22d3ee;
+  --accent-text: #a78bfa;
+  --ink: #06040c;
+  --grad: linear-gradient(90deg, #8b5cf6 0%, #22d3ee 100%);
+  --ok: #34d399;
+  --ok-bg: rgba(52, 211, 153, 0.13);
+  --warn: #fbbf24;
+  --warn-bg: rgba(251, 191, 36, 0.13);
+  --bad: #f87171;
+  --bad-bg: rgba(248, 113, 113, 0.13);
+  --bad-solid: #dc2626;
+  --info: #67e8f9;
+  --info-bg: rgba(103, 232, 249, 0.11);
+  --track: #262140;
+  --seedbar: #2f9e8a;
+  --shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
+  --scrim: rgba(3, 2, 8, 0.66);
+  --focus-ring: rgba(139, 92, 246, 0.22);
+  color-scheme: dark;
+
+  --rule-width: 1px;
+  --title-style: normal;
+  --title-size: 11px;
+  --title-case: uppercase;
+  --title-tracking: 0.06em;
+  --title-color: var(--fg-3);
+  --label-case: none;
+  --label-tracking: 0;
+  --label-size: 12px;
+  --sidebar-bg: var(--panel);
+  --topbar-bg: var(--panel);
+  --nav-active-bg: var(--sel);
+  --nav-active-edge: var(--sel-line);
+  --nav-active-fg: var(--fg);
+  --nav-rule: transparent;
+  --wordmark-size: 17px;
+  --bar-radius: 999px;
+  --down: var(--info);
+  --up: var(--accent-text);
+  --ff-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ff-display: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ff-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --r-xs: 4px;
+  --r-sm: 7px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 20px;
+  --rule: var(--border-2);
+}
+
+[data-look="classic"].light,
+[data-look="classic"] .light:not([data-look]) {
+  --bg: #f3f2f8;
+  --panel: #ffffff;
+  --panel-2: #faf9fd;
+  --raised: #ffffff;
+  --hover: rgba(30, 16, 80, 0.045);
+  --sel: rgba(124, 77, 240, 0.1);
+  --sel-line: #7c4df0;
+  --border: #e5e2ef;
+  --border-2: #d3cfe3;
+  --fg: #16121f;
+  --fg-2: #4f4a63;
+  --fg-3: #645f7a;
+  --accent-text: #6d3fe0;
+  --ok: #04704f;
+  --ok-bg: rgba(4, 120, 87, 0.1);
+  --warn: #8a5406;
+  --warn-bg: rgba(161, 98, 7, 0.11);
+  --bad: #b91c1c;
+  --bad-bg: rgba(185, 28, 28, 0.08);
+  --info: #0c6984;
+  --info-bg: rgba(14, 116, 144, 0.09);
+  --track: #e6e3f2;
+  --seedbar: #34a893;
+  --shadow: 0 18px 50px rgba(40, 24, 90, 0.22);
+  --scrim: rgba(20, 14, 40, 0.38);
+  color-scheme: light;
+  --rule: var(--border-2);
+}

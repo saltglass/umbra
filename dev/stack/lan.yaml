@@ -1,0 +1,21 @@
+# Opens the dev stack's Umbra, Radarr and Sonarr to the network (and so
+# to the home VPN), not just this computer: `just dev-stack-lan` (Dan,
+# 2026-10-30, to watch Checkpoint 2 remotely). Plain `just dev-stack`
+# closes them again.
+#
+# Mind what this opens: the stack's account (dev / umbra-dev-stack) is
+# public in the repo, and Radarr and Sonarr ask no sign-in from local
+# addresses. Everything torrent-related still has no route out.
+services:
+  proxy:
+    ports: !override
+      - "127.0.0.1:7990:7990" # qBittorrent's web UI: this computer only
+      - "7991:7991" # Umbra
+      - "127.0.0.1:7996:7996" # Homepage: this computer only
+      - "127.0.0.1:7997:7997" # autobrr: this computer only
+
+  radarr:
+    ports: !override ["7992:7878"]
+
+  sonarr:
+    ports: !override ["7993:8989"]

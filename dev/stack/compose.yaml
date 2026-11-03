@@ -1,0 +1,210 @@
+# The dev stack (M3): a real qBittorrent and the apps that drive it, to
+# record what they say to each other and later point them at Umbra.
+# `just dev-stack` starts it; see docs/m3-plan.md.
+#
+# Two networks:
+#   - swarm has no route to the internet (internal: true). Everything that
+#     touches torrents lives only here: qBittorrent, Umbra, the made-up
+#     swarm and indexer, so nothing can reach a real swarm, whatever their
+#     settings say.
+#   - outside reaches the internet, for Radarr's, Sonarr's and Prowlarr's
+#     metadata lookups (they can't add a film or series without them; Dan,
+#     2026-10-29), and for the proxy, which publishes the front door.
+# Every published port is on 127.0.0.1, so only this computer reaches the
+# stack.
+name: umbra-dev-stack
+
+x-linuxserver: &linuxserver
+  restart: unless-stopped
+  environment:
+    PUID: "1000"
+    PGID: "1000"
+    TZ: Etc/UTC
+  depends_on:
+    prep:
+      condition: service_completed_successfully
+
+services:
+  # Before anything starts: first settings and folder owners.
+  prep:
+    build: &tools
+      context: ../..
+      dockerfile: dev/stack/tools.Dockerfile
+    image: umbra-dev-stack-tools
+    command: ["prep", "-root", "/vol"]
+    user: "0:0"
+    network_mode: none
+    volumes:
+      - qbittorrent-config:/vol/qbittorrent
+      - radarr-config:/vol/radarr
+      - sonarr-config:/vol/sonarr
+      - prowlarr-config:/vol/prowlarr
+      - homepage-config:/vol/homepage
+      - autobrr-config:/vol/autobrr
+      - cross-seed-config:/vol/cross-seed
+      - umbra-config:/vol/umbra
+      - downloads:/vol/downloads
+      - media:/vol/media
+      - state:/vol/state
+
+  swarm:
+    build: *tools
+    image: umbra-dev-stack-tools
+    command: ["swarm", "-data", "/data"]
+    restart: unless-stopped
+    networks: [swarm]
+    volumes:
+      - swarm-data:/data
+    depends_on:
+      prep:
+        condition: service_completed_successfully
+
+  proxy:
+    build: *tools
+    image: umbra-dev-stack-tools
+    # The apps' ports lead to qBittorrent, or to Umbra after `just
+    # dev-stack-use umbra` (the choice is in the state volume).
+    command: ["proxy"]
+    restart: unless-stopped
+    networks: [swarm, outside]
+    ports:
+      - "127.0.0.1:7990:7990" # qBittorrent's web UI
+      - "127.0.0.1:7991:7991" # Umbra
+      - "127.0.0.1:7996:7996" # Homepage
+      - "127.0.0.1:7997:7997" # autobrr
+    # `just dev-stack-record` writes the apps' traffic here.
+    volumes:
+      - ../../testdata/qbt:/record
+      - state:/state:ro
+    depends_on:
+      prep:
+        condition: service_completed_successfully
+
+  qbittorrent:
+    <<: *linuxserver
+    image: lscr.io/linuxserver/qbittorrent:5.3.0_v2.1.2-ls485
+    networks: [swarm]
+    volumes:
+      - qbittorrent-config:/config
+      - downloads:/downloads
+
+  umbra:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: umbra-dev-stack-umbra
+    restart: unless-stopped
+    user: "1000:1000"
+    networks: [swarm]
+    volumes:
+      - umbra-config:/config
+      - downloads:/downloads
+    depends_on:
+      prep:
+        condition: service_completed_successfully
+
+  radarr:
+    <<: *linuxserver
+    image: lscr.io/linuxserver/radarr:6.4.4.10685-ls324
+    networks: [swarm, outside]
+    ports: ["127.0.0.1:7992:7878"]
+    volumes:
+      - radarr-config:/config
+      - downloads:/downloads
+      - media:/media
+
+  sonarr:
+    <<: *linuxserver
+    image: lscr.io/linuxserver/sonarr:4.0.20.3014-ls1
+    networks: [swarm, outside]
+    ports: ["127.0.0.1:7993:8989"]
+    volumes:
+      - sonarr-config:/config
+      - downloads:/downloads
+      - media:/media
+
+  prowlarr:
+    <<: *linuxserver
+    image: lscr.io/linuxserver/prowlarr:2.7.0.5723-ls166
+    networks: [swarm, outside]
+    ports: ["127.0.0.1:7994:9696"]
+    volumes:
+      - prowlarr-config:/config
+
+  autobrr:
+    image: ghcr.io/autobrr/autobrr:v1.88.0
+    restart: unless-stopped
+    user: "1000:1000"
+    networks: [swarm]
+    volumes:
+      - autobrr-config:/config
+    depends_on:
+      prep:
+        condition: service_completed_successfully
+
+  # cross-seed has no web page; it searches when asked (`just
+  # dev-stack-cross-seed`).
+  cross-seed:
+    image: ghcr.io/cross-seed/cross-seed:6.13.7
+    command: ["daemon"]
+    restart: unless-stopped
+    user: "1000:1000"
+    networks: [swarm]
+    volumes:
+      - cross-seed-config:/config
+      - downloads:/downloads
+    depends_on:
+      prep:
+        condition: service_completed_successfully
+
+  homepage:
+    <<: *linuxserver
+    image: ghcr.io/gethomepage/homepage:v2.7.0
+    networks: [swarm]
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      HOMEPAGE_ALLOWED_HOSTS: 127.0.0.1:7996
+    volumes:
+      - homepage-config:/app/config
+
+  # Once the apps are up: connects them (safe to run again).
+  setup:
+    build: *tools
+    image: umbra-dev-stack-tools
+    command: ["setup"]
+    networks: [swarm]
+    volumes:
+      - state:/state
+    depends_on:
+      - swarm
+      - proxy
+      - qbittorrent
+      - umbra
+      - radarr
+      - sonarr
+      - prowlarr
+      - autobrr
+      - cross-seed
+
+networks:
+  swarm:
+    internal: true
+  outside: {}
+
+# The stack's own data, all made up; `just dev-stack-reset` deletes it.
+volumes:
+  qbittorrent-config:
+  radarr-config:
+  sonarr-config:
+  prowlarr-config:
+  homepage-config:
+  autobrr-config:
+  cross-seed-config:
+  umbra-config:
+  downloads:
+  media:
+  swarm-data:
+  # Which download client the apps use, and Umbra's app password for them
+  # (tools/stack/client.go).
+  state:

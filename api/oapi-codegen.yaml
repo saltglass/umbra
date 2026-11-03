@@ -1,0 +1,11 @@
+# oapi-codegen settings for the Go side of `just gen`.
+# Output is generated: never edit internal/api/gen by hand.
+package: gen
+output: internal/api/gen/api.gen.go
+generate:
+  models: true
+  chi-server: true
+output-options:
+  # Keep schemas no endpoint names: the live-update stream's messages
+  # (TorrentsDelta) are only described in GET /events.
+  skip-prune: true

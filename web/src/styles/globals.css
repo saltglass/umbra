@@ -1,0 +1,117 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+/*
+ * Tailwind reads Umbra's tokens (tokens.css), so classes such as bg-panel,
+ * text-fg-2 or border-border-2 follow the theme. shadcn's usual names
+ * (background, card, primary, ...) map onto the same tokens, so shadcn
+ * components fit without restyling each one.
+ */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel-2: var(--panel-2);
+  --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-sel: var(--sel);
+  --color-sel-line: var(--sel-line);
+  --color-border: var(--border);
+  --color-border-2: var(--border-2);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-accent: var(--accent);
+  --color-accent-2: var(--accent-2);
+  --color-accent-text: var(--accent-text);
+  --color-ink: var(--ink);
+  --color-ok: var(--ok);
+  --color-ok-bg: var(--ok-bg);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-bad: var(--bad);
+  --color-bad-bg: var(--bad-bg);
+  --color-bad-solid: var(--bad-solid);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+  --color-track: var(--track);
+  --color-seedbar: var(--seedbar);
+
+  /* shadcn names */
+  --color-background: var(--bg);
+  --color-foreground: var(--fg);
+  --color-card: var(--panel);
+  --color-card-foreground: var(--fg);
+  --color-popover: var(--raised);
+  --color-popover-foreground: var(--fg);
+  --color-muted: var(--panel-2);
+  --color-muted-foreground: var(--fg-2);
+  --color-input: var(--border-2);
+  --color-ring: var(--accent);
+  --color-destructive: var(--bad-solid);
+
+  --background-image-grad: var(--grad);
+  --shadow-pop: var(--shadow);
+
+  --color-rule: var(--rule);
+  --color-down: var(--down);
+  --color-up: var(--up);
+
+  /* Fonts and corners are the person's choice (Settings → Appearance), set
+     as --ff-* and --r-* on <html> by src/lib/look.ts; each look's own are
+     in tokens.css, for a page that has no choices applied yet. */
+  --font-sans: var(--ff-sans);
+  --font-display: var(--ff-display);
+  --font-mono: var(--ff-mono);
+
+  /* Corner steps: xs (chips, checkboxes), sm (buttons, inputs, rows), md
+     (menus, popovers), lg (cards, dialogs), xl (sheets). */
+  --radius-xs: var(--r-xs);
+  --radius-sm: var(--r-sm);
+  --radius-md: var(--r-md);
+  --radius-lg: var(--r-lg);
+  --radius-xl: var(--r-xl);
+}
+
+/* The look's shape tokens (tokens.css, "Shape") as utilities. */
+@utility section-title {
+  font-family: var(--ff-display);
+  font-style: var(--title-style);
+  font-size: var(--title-size);
+  font-weight: 600;
+  text-transform: var(--title-case);
+  letter-spacing: var(--title-tracking);
+  color: var(--title-color);
+}
+@utility column-label {
+  font-size: var(--label-size);
+  text-transform: var(--label-case);
+  letter-spacing: var(--label-tracking);
+}
+@utility rule-b {
+  border-bottom: var(--rule-width) solid var(--rule);
+}
+@utility rule-t {
+  border-top: var(--rule-width) solid var(--rule);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--ff-sans);
+    font-size: 13px;
+    line-height: 1.35;
+    -webkit-font-smoothing: antialiased;
+  }
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+}

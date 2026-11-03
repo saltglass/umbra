@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!--umbra:base-->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <title>Umbra</title>
+    <script>
+      // Apply the theme and look before the first paint, so nothing flashes.
+      // The saved choices live on the server (preferences); these copies in
+      // the browser only avoid a flash on load. Keep in step with
+      // src/lib/theme.ts. New installs start light, in the Paper look.
+      try {
+        const root = document.documentElement;
+        const t = localStorage.getItem("umbra.theme") || "light";
+        const light = t === "light" || (t === "system" && matchMedia("(prefers-color-scheme: light)").matches);
+        root.classList.toggle("light", light);
+        const saved = JSON.parse(localStorage.getItem("umbra.look") || "null");
+        root.dataset.look = saved?.look || "paper";
+        const vars = saved?.[light ? "light" : "dark"] || {};
+        for (const k in vars) root.style.setProperty(k, vars[k]);
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

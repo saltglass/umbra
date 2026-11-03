@@ -1,0 +1,946 @@
+diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/client-tracker-announcer.go b/client-tracker-announcer.go
+--- a/client-tracker-announcer.go	2026-10-17 14:21:00
++++ b/client-tracker-announcer.go	2026-10-31 20:27:31
+@@ -3,7 +3,6 @@
+ import (
+ 	"cmp"
+ 	"context"
+-	"errors"
+ 	"fmt"
+ 	"io"
+ 	"log/slog"
+@@ -376,22 +375,27 @@
+ }
+ 
+ func (me *regularTrackerAnnounceDispatcher) addKey(key torrentTrackerAnnouncerKey) {
+-	if me.announceData.ContainsKey(key) {
+-		return
+-	}
+ 	t := me.torrentFromShortInfohash(key.ShortInfohash)
+ 	if t == nil {
+ 		// Crude, but the torrent was already dropped. We probably called AddTrackers late.
+ 		return
+ 	}
+ 	g.MakeMapIfNil(&me.torrentForAnnounceRequests)
+-	// This can be duplicated when there's multiple trackers for a short infohash. That's fine.
++	// Always point at the current Torrent, even when the key is already known: a torrent that was
++	// dropped and added again is a new Torrent, and announce results must reach it rather than the
++	// dropped one. This can be duplicated when there's multiple trackers for a short infohash.
++	// That's fine.
+ 	me.torrentForAnnounceRequests[key.ShortInfohash] = weak.Make(t)
+ 	if !g.MapContains(me.announceStates, key) {
+ 		g.MakeMapIfNil(&me.announceStates)
+ 		g.MapMustAssignNew(me.announceStates, key, g.PtrTo(announceState{}))
+ 	}
+ 	t.regularTrackerAnnounceState[key] = g.MapMustGet(me.announceStates, key)
++	if me.announceData.ContainsKey(key) {
++		// Known from before (a re-added torrent, or a tracker added back): the torrent's own update
++		// (updateTorrentInput) brings the entry up to date.
++		return
++	}
+ 	me.announceData.Create(key, nextAnnounceInput{
+ 		torrent:                me.makeTorrentInput(t),
+ 		nextAnnounceStateInput: me.makeAnnounceStateInput(key),
+@@ -476,23 +480,52 @@
+ 	me.trackerAnnouncing.Update(key.url, func(i int) int {
+ 		return i - 1
+ 	})
++	// An announce that left the swarm (stopped) may leave nothing more to do.
++	me.forgetIfIdle(key, me.makeAnnounceStateInput(key))
+ 	me.updateTimer()
+ }
+ 
+ func (me *regularTrackerAnnounceDispatcher) syncAnnounceState(key torrentTrackerAnnouncerKey) {
+ 	input := me.makeAnnounceStateInput(key)
++	if me.forgetIfIdle(key, input) {
++		return
++	}
+ 	me.announceData.UpdateOrCreate(key, func(old nextAnnounceInput) nextAnnounceInput {
+ 		old.nextAnnounceStateInput = input
+ 		return old
+ 	})
+ }
+ 
++// forgetIfIdle removes an entry that has nothing more to do (a zero When: its torrent was dropped,
++// or no longer uses the tracker, and has left the swarm), unless an announce for it is under way.
++// Left in place, its zero When would be the dispatcher timer's next deadline, and the timer would
++// never fire again for any tracker. The announce state is kept, so the key starts again (with a
++// started event) if it is added back.
++func (me *regularTrackerAnnounceDispatcher) forgetIfIdle(key torrentTrackerAnnouncerKey, input nextAnnounceStateInput) bool {
++	if !input.When.IsZero() {
++		return false
++	}
++	if cur, ok := me.announceData.Get(key); ok && cur.active {
++		return false
++	}
++	me.announceData.Delete(key)
++	me.updateTimer()
++	return true
++}
++
+ func (me *regularTrackerAnnounceDispatcher) updateTorrentInput(t *Torrent) {
+ 	input := me.makeTorrentInput(t)
+ 	changed := false
+ 	for key := range t.regularTrackerAnnounceState {
+ 		panicif.Zero(key.url)
+ 		panicif.Zero(key.ShortInfohash)
++		if _, ok := me.announceData.Get(key); !ok {
++			// forgetIfIdle forgot it: its torrent was dropped and has left the swarm. A late
++			// update (a piece hashed after the drop) has nothing to do for it. Only a dropped
++			// torrent's entries are ever forgotten.
++			panicif.False(t.isDropped())
++			continue
++		}
+ 		// Avoid clobbering derived and unrelated values (overdue and active).
+ 		res := me.announceData.Update(
+ 			key,
+@@ -532,10 +565,18 @@
+ 	)
+ 	t := me.getTorrentForAnnounceRequest(key.ShortInfohash)
+ 	if t == nil {
++		// The torrent was dropped and garbage collected, so its trackers
++		// can't be told it stopped. Its announce history is forgotten
++		// rather than kept as an error: an error would make a torrent of
++		// the same infohash added later wait out the error back-off before
++		// its first announce.
+ 		logger.Debug("skipping announce for GCed torrent")
+ 		me.updateAnnounceState(key, func(state *announceState) {
+-			state.Err = errors.New("announce skipped: Torrent GCed")
++			state.lastOk = lastAnnounceOk{}
++			state.Err = nil
++			state.sentCompleted = false
+ 			state.lastAttemptCompleted = time.Now()
++			state.reannounce = false
+ 		})
+ 	} else {
+ 		me.singleAnnounce(key, event, logger, t)
+@@ -552,11 +593,15 @@
+ 	// A logger that includes the nice torrent group so we know what the announce is for.
+ 	logger = logger.With(t.slogGroup())
+ 	req := t.announceRequest(event, key.ShortInfohash)
++	// Look up the tracker client while the client lock is held: trackerClients is written (a new
++	// tracker added) under that lock while this announce runs unlocked.
++	trackerClient := me.trackerClients[key.url].client
++	opts := me.getAnnounceOpts()
+ 	me.torrentClient.unlock()
+ 	ctx, cancel := context.WithTimeout(context.TODO(), tracker.DefaultTrackerAnnounceTimeout)
+ 	defer cancel()
+ 	logger.Debug("announcing", "req", req)
+-	resp, err := me.trackerClients[key.url].client.Announce(ctx, req, me.getAnnounceOpts())
++	resp, err := trackerClient.Announce(ctx, req, opts)
+ 	now := time.Now()
+ 	{
+ 		level := slog.LevelDebug
+@@ -571,6 +616,7 @@
+ 	me.updateAnnounceState(key, func(state *announceState) {
+ 		state.Err = err
+ 		state.lastAttemptCompleted = now
++		state.reannounce = false
+ 		if err == nil {
+ 			state.lastOk = lastAnnounceOk{
+ 				AnnouncedEvent: req.Event,
+@@ -732,6 +778,11 @@
+ 	state := g.MapMustGet(me.announceStates, key)
+ 	lastOk := state.lastOk
+ 	t := me.torrentFromShortInfohash(key.ShortInfohash)
++	if t != nil && !g.MapContains(t.regularTrackerAnnounceState, key) {
++		// The torrent no longer uses this tracker (Torrent.ModifyTrackers): leave it as if the
++		// torrent had been dropped.
++		t = nil
++	}
+ 	if t == nil {
+ 		// Our lastOk attempt was an error.
+ 		if state.Err != nil {
+@@ -761,10 +812,16 @@
+ 	if !state.sentCompleted && t.sawInitiallyIncompleteData && t.haveAllPieces() {
+ 		return tracker.Completed, time.Now()
+ 	}
+-	if lastOk.Completed.IsZero() {
+-		// Returning now should be fine as sorting should occur on "overdue" derived value.
++	if lastOk.Completed.IsZero() || lastOk.AnnouncedEvent == tracker.Stopped {
++		// Never announced, or the last announce left the swarm (the torrent was dropped and added
++		// again, or the tracker removed and added back): start again. Returning now should be fine
++		// as sorting should occur on "overdue" derived value.
+ 		return tracker.Started, time.Now()
+ 	}
++	if state.reannounce {
++		// Torrent.Reannounce asked for an announce now, whatever the interval.
++		return tracker.None, time.Now()
++	}
+ 	// TODO: Shorten and modify intervals here. Check for completion/stopped etc.
+ 	return tracker.None, lastOk.Completed.Add(lastOk.Interval)
+ }
+@@ -782,6 +839,9 @@
+ 	lastAttemptCompleted time.Time
+ 	// Has ever sent completed event. Should only be sent once.
+ 	sentCompleted bool
++	// An announce is wanted now, whatever the interval (Torrent.Reannounce). Cleared when one is
++	// attempted.
++	reannounce bool
+ }
+ 
+ func (cl *Client) startTrackerAnnouncer(u *url.URL, urlStr trackerAnnouncerKey) {
+diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/client.go b/client.go
+--- a/client.go	2026-10-17 14:21:00
++++ b/client.go	2026-10-30 14:53:09
+@@ -1770,6 +1770,8 @@
+ 	c.setPeerLoggers(cl.logger, cl.slogger)
+ 	c.setRW(connStatsReadWriter{nc, c})
+ 	c.r = cl.newDownloadRateLimitedReader(c.r)
++	// Umbra's patch: and the torrent's own limiter (torrent_rate.go).
++	c.r = torrentLimitedReader{c: c, r: c.r}
+ 	c.logger.Levelf(
+ 		log.Debug,
+ 		"inited with remoteAddr %v network %v outgoing %t",
+diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/peerconn.go b/peerconn.go
+--- a/peerconn.go	2026-10-17 14:21:00
++++ b/peerconn.go	2026-10-30 14:53:41
+@@ -25,8 +25,6 @@
+ 	"github.com/anacrolix/missinggo/v2/panicif"
+ 	"github.com/anacrolix/multiless"
+ 
+-	"golang.org/x/time/rate"
+-
+ 	"github.com/anacrolix/torrent/bencode"
+ 	requestStrategy "github.com/anacrolix/torrent/internal/request-strategy"
+ 
+@@ -47,6 +45,11 @@
+ type PeerConn struct {
+ 	Peer
+ 
++	// Umbra's patch: the torrent whose download limiter limits this
++	// connection's reads (torrent_rate.go). Set with t, read by the
++	// reading goroutine.
++	limitedBy atomic.Pointer[Torrent]
++
+ 	// Indexed by metadata piece, set to true if posted and pending a response.
+ 	metadataRequests []bool
+ 	sentHaves        bitmap.Bitmap
+@@ -625,11 +628,18 @@
+ }
+ 
+ func (c *PeerConn) maximumPeerRequestChunkLength() (_ Option[int]) {
+-	uploadRateLimiter := c.t.cl.config.UploadRateLimiter
+-	if uploadRateLimiter.Limit() == rate.Inf {
++	burst := -1
++	if l := limiting(c.t.cl.config.UploadRateLimiter); l != nil {
++		burst = l.Burst()
++	}
++	// Umbra's patch: the torrent's own limiter too (torrent_rate.go).
++	if l := limiting(c.t.rateLimiters.up.Load()); l != nil && (burst < 0 || l.Burst() < burst) {
++		burst = l.Burst()
++	}
++	if burst < 0 {
+ 		return
+ 	}
+-	return Some(uploadRateLimiter.Burst())
++	return Some(burst)
+ }
+ 
+ func (me *PeerConn) numPeerRequests() int {
+@@ -1191,7 +1201,8 @@
+ 			return false
+ 		}
+ 		for r := range c.readyPeerRequests {
+-			res := c.t.cl.config.UploadRateLimiter.ReserveN(time.Now(), int(r.Length))
++			now := time.Now()
++			res := c.t.cl.config.UploadRateLimiter.ReserveN(now, int(r.Length))
+ 			if !res.OK() {
+ 				panic(fmt.Sprintf("upload rate limiter burst size < %d", r.Length))
+ 			}
+@@ -1202,6 +1213,19 @@
+ 				// Hard to say what to return here.
+ 				return true
+ 			}
++			// Umbra's patch: and the torrent's own (torrent_rate.go).
++			if tl := limiting(c.t.rateLimiters.up.Load()); tl != nil {
++				tres := tl.ReserveN(now, int(r.Length))
++				if !tres.OK() {
++					panic(fmt.Sprintf("torrent upload rate limiter burst size < %d", r.Length))
++				}
++				if d := tres.Delay(); d > 0 {
++					tres.Cancel()
++					res.Cancel()
++					c.setRetryUploadTimer(d)
++					return true
++				}
++			}
+ 			more := c.sendChunk(r, msg)
+ 			if !more {
+ 				return false
+@@ -1243,6 +1267,7 @@
+ func (c *PeerConn) setTorrent(t *Torrent) {
+ 	panicif.NotNil(c.t)
+ 	c.t = t
++	c.limitedBy.Store(t)
+ 	c.initClosedCtx()
+ 	c.setPeerLoggers(t.logger, t.slogger())
+ 	c.reconcileHandshakeStats()
+diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/reannounce.go b/reannounce.go
+--- a/reannounce.go	1969-12-31 19:00:00
++++ b/reannounce.go	2026-10-28 14:05:43
+@@ -0,0 +1,21 @@
++package torrent
++
++// Reannounce asks each of the torrent's regular (HTTP and UDP) trackers for peers now, whatever
++// interval the tracker asked for, with a regular announce. A tracker whose last announce failed
++// keeps its retry delay. Websocket trackers are not affected. It does nothing for a dropped
++// torrent.
++func (t *Torrent) Reannounce() {
++	t.cl.lock()
++	defer t.cl.unlock()
++	if t.isDropped() {
++		return
++	}
++	d := &t.cl.regularTrackerAnnounceDispatcher
++	for key := range t.regularTrackerAnnounceState {
++		if state := d.announceStates[key]; state != nil {
++			state.reannounce = true
++			d.syncAnnounceState(key)
++		}
++	}
++	d.updateTimer()
++}
+diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent.go b/torrent.go
+--- a/torrent.go	2026-10-17 14:21:00
++++ b/torrent.go	2026-10-30 15:30:34
+@@ -75,6 +75,9 @@
+ 	connStats AllConnStats
+ 	counters  TorrentStatCounters
+ 
++	// Umbra's patch: the torrent's own rate limiters (torrent_rate.go).
++	rateLimiters torrentRateLimiters
++
+ 	cl     *Client
+ 	logger log.Logger
+ 
+@@ -1931,17 +1934,57 @@
+ 	t.updateWantPeersEvent()
+ }
+ 
++// modifyTrackers replaces the torrent's trackers with announceList. Trackers that are kept carry on
++// as they were; removed ones are stopped (regular trackers are sent a stopped event, then left
++// alone); new ones are started.
+ func (t *Torrent) modifyTrackers(announceList [][]string) {
++	wanted := make(map[torrentTrackerAnnouncerKey]bool)
++	for _, tier := range announceList {
++		for _, u := range tier {
++			for _, key := range t.trackerAnnouncerKeys(u) {
++				wanted[key] = true
++			}
++		}
++	}
+ 	var workers errgroup.Group
+-	for _, v := range t.trackerAnnouncers {
++	for key, v := range t.trackerAnnouncers {
++		if wanted[key] {
++			continue
++		}
+ 		workers.Go(func() error {
+ 			v.Stop()
+ 			return nil
+ 		})
++		delete(t.trackerAnnouncers, key)
++		if _, ok := t.regularTrackerAnnounceState[key]; ok {
++			delete(t.regularTrackerAnnounceState, key)
++			// The dispatcher now sees the torrent no longer uses this tracker, and sends it
++			// stopped.
++			t.cl.regularTrackerAnnounceDispatcher.syncAnnounceState(key)
++		}
+ 	}
+ 	workers.Wait()
++	t.cl.regularTrackerAnnounceDispatcher.updateTimer()
+ 	t.announceList = nil
+ 	t.addTrackers(announceList)
++}
++
++// trackerAnnouncerKeys are the announcer keys startScrapingTracker makes for a tracker URL.
++func (t *Torrent) trackerAnnouncerKeys(_url string) (keys []torrentTrackerAnnouncerKey) {
++	u, err := url.Parse(_url)
++	if err != nil || _url == "" {
++		return nil
++	}
++	if u.Scheme == "udp" {
++		u.Scheme = "udp4"
++		keys = append(keys, t.trackerAnnouncerKeys(u.String())...)
++		u.Scheme = "udp6"
++		return append(keys, t.trackerAnnouncerKeys(u.String())...)
++	}
++	for ih := range t.iterShortInfohashes() {
++		keys = append(keys, torrentTrackerAnnouncerKey{ShortInfohash: ih, url: trackerAnnouncerKey(_url)})
++	}
++	return keys
+ }
+ 
+ // Don't call this before the info is available.
+diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent_rate.go b/torrent_rate.go
+--- a/torrent_rate.go	1969-12-31 19:00:00
++++ b/torrent_rate.go	2026-10-30 15:30:34
+@@ -0,0 +1,87 @@
++package torrent
++
++// Umbra's patch (PATCHES.md, change 7): rate limiters per torrent, checked
++// as well as the client's (ClientConfig.DownloadRateLimiter and
++// UploadRateLimiter). Upstream only has the client's, which every
++// connection draws from, so one torrent with fast peers can take nearly
++// all of a limit while another crawls; a limiter per torrent lets the
++// caller share the limit out fairly, and give a torrent a limit of its
++// own.
++
++import (
++	"io"
++	"sync/atomic"
++	"time"
++
++	"golang.org/x/time/rate"
++)
++
++// torrentRateLimiters are a torrent's own limiters. A nil one, or one
++// with an infinite limit, limits nothing.
++type torrentRateLimiters struct {
++	down, up atomic.Pointer[rate.Limiter]
++}
++
++// SetRateLimiters gives the torrent download and upload limiters of its
++// own; nil is none. Their limits may be changed while they're in use. As
++// with the client's, the upload limiter's burst must hold a whole chunk
++// (16 KiB) when its limit isn't infinite.
++func (t *Torrent) SetRateLimiters(down, up *rate.Limiter) {
++	t.rateLimiters.down.Store(down)
++	t.rateLimiters.up.Store(up)
++}
++
++// limiting is l if it limits anything, else nil.
++func limiting(l *rate.Limiter) *rate.Limiter {
++	if l == nil || l.Limit() == rate.Inf {
++		return nil
++	}
++	return l
++}
++
++// torrentLimitedReader limits a connection's reads by its torrent's
++// download limiter, from when the connection knows its torrent (after the
++// handshake). The client's limiter is applied by the reader it wraps.
++//
++// Unlike rateLimitedReader, the read is charged in pieces of at most the
++// burst as it is when charging: the caller may shrink the burst while the
++// read waits for data, and a reservation larger than the burst fails.
++//
++// The torrent's limiter isn't consulted before opening connections (the
++// client's is, upstream): anacrolix decides that only when something
++// happens (a peer is added, a connection closes) and doesn't ask again when
++// the limiter refills, so a torrent in debt at that moment would stay
++// without connections.
++type torrentLimitedReader struct {
++	c *PeerConn
++	r io.Reader
++}
++
++func (me torrentLimitedReader) Read(b []byte) (int, error) {
++	var l *rate.Limiter
++	if t := me.c.limitedBy.Load(); t != nil {
++		l = limiting(t.rateLimiters.down.Load())
++	}
++	if l == nil {
++		return me.r.Read(b)
++	}
++	if burst := l.Burst(); burst > 0 {
++		b = b[:min(len(b), burst)]
++	}
++	n, err := me.r.Read(b)
++	var delay time.Duration
++	now := time.Now()
++	for left := n; left > 0; {
++		step := min(left, max(l.Burst(), 1))
++		r := l.ReserveN(now, step)
++		if !r.OK() {
++			break // the limit was taken away meanwhile
++		}
++		// Each reservation queues behind the one before, so the last
++		// one's delay covers them all.
++		delay = r.DelayFrom(now)
++		left -= step
++	}
++	time.Sleep(delay)
++	return n, err
++}
+diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent_rate_test.go b/torrent_rate_test.go
+--- a/torrent_rate_test.go	1969-12-31 19:00:00
++++ b/torrent_rate_test.go	2026-10-30 14:56:49
+@@ -0,0 +1,142 @@
++package torrent
++
++// Umbra's patch (PATCHES.md, change 7): a torrent's own rate limiters.
++
++import (
++	"crypto/rand"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"golang.org/x/time/rate"
++
++	"github.com/anacrolix/torrent/bencode"
++	"github.com/anacrolix/torrent/metainfo"
++)
++
++// rateTestSize is each test torrent's size: big enough that a limit of
++// rateTestLimit takes seconds, small enough that no limit takes a moment.
++const (
++	rateTestSize  = 512 << 10
++	rateTestLimit = 128 << 10
++)
++
++// rateTestTorrent writes a file of random bytes into dir and returns its
++// torrent.
++func rateTestTorrent(t *testing.T, dir, name string) *metainfo.MetaInfo {
++	t.Helper()
++	data := make([]byte, rateTestSize)
++	_, _ = rand.Read(data)
++	path := filepath.Join(dir, name)
++	if err := os.WriteFile(path, data, 0o600); err != nil {
++		t.Fatal(err)
++	}
++	info := metainfo.Info{PieceLength: 32 << 10}
++	if err := info.BuildFromFilePath(path); err != nil {
++		t.Fatal(err)
++	}
++	mi := &metainfo.MetaInfo{}
++	var err error
++	if mi.InfoBytes, err = bencode.Marshal(info); err != nil {
++		t.Fatal(err)
++	}
++	return mi
++}
++
++// rateTestDownload has a leecher download two torrents from a seeder at
++// once, the first limited by limit (applied by the seeder's torrent when
++// up, else the leecher's), the second not, and returns how long each took.
++func rateTestDownload(t *testing.T, up bool, limit *rate.Limiter) (limited, free time.Duration) {
++	t.Helper()
++	seedDir := t.TempDir()
++	mis := []*metainfo.MetaInfo{rateTestTorrent(t, seedDir, "limited"), rateTestTorrent(t, seedDir, "free")}
++
++	cfg := TestingConfig(t)
++	cfg.Seed = true
++	cfg.DataDir = seedDir
++	// TestingConfig allows 5-byte requests, for tests with tiny chunks;
++	// these use the usual 16 KiB ones.
++	cfg.MaxAllocPeerRequestDataPerConn = NewDefaultClientConfig().MaxAllocPeerRequestDataPerConn
++	seeder, err := NewClient(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer seeder.Close()
++	cfg = TestingConfig(t)
++	cfg.DataDir = t.TempDir()
++	leecher, err := NewClient(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer leecher.Close()
++
++	var leeching []*Torrent
++	for i, mi := range mis {
++		st, err := seeder.AddTorrent(mi)
++		if err != nil {
++			t.Fatal(err)
++		}
++		<-st.Complete().On()
++		lt, err := leecher.AddTorrent(mi)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if i == 0 {
++			if up {
++				st.SetRateLimiters(nil, limit)
++			} else {
++				lt.SetRateLimiters(limit, nil)
++			}
++		}
++		leeching = append(leeching, lt)
++	}
++	start := time.Now()
++	took := make([]time.Duration, len(leeching))
++	done := make(chan int, len(leeching))
++	for i, lt := range leeching {
++		lt.AddClientPeer(seeder)
++		lt.DownloadAll()
++		go func() {
++			<-lt.Complete().On()
++			took[i] = time.Since(start)
++			done <- i
++		}()
++	}
++	timeout := time.After(time.Minute)
++	for range leeching {
++		select {
++		case <-done:
++		case <-timeout:
++			t.Fatal("the downloads didn't finish in a minute")
++		}
++	}
++	return took[0], took[1]
++}
++
++// A torrent's download limiter holds it to its limit; another torrent of
++// the same client, with none, isn't slowed.
++func TestTorrentDownloadRateLimiter(t *testing.T) {
++	limited, free := rateTestDownload(t, false, rate.NewLimiter(rateTestLimit, 64<<10))
++	checkRateTest(t, limited, free)
++}
++
++// A torrent's upload limiter holds what it sends to its limit; the
++// client's other torrent, with none, isn't slowed.
++func TestTorrentUploadRateLimiter(t *testing.T) {
++	limited, free := rateTestDownload(t, true, rate.NewLimiter(rateTestLimit, 16<<10))
++	checkRateTest(t, limited, free)
++}
++
++func checkRateTest(t *testing.T, limited, free time.Duration) {
++	t.Helper()
++	// Everything after the first burst comes at the limit: at least
++	// (512 KiB - 64 KiB) / 128 KiB/s = 3.5 s, with a margin for timing.
++	if limited < 3*time.Second {
++		t.Errorf("the limited torrent took %v, want 3 s or more at %d KiB/s", limited, rateTestLimit>>10)
++	}
++	if free > 2*time.Second {
++		t.Errorf("the torrent without a limit took %v, want well under the limited one's %v", free, limited)
++	}
++	t.Logf("limited %v, without a limit %v", limited, free)
++}
+diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/tracker_lifecycle_test.go b/tracker_lifecycle_test.go
+--- a/tracker_lifecycle_test.go	1969-12-31 19:00:00
++++ b/tracker_lifecycle_test.go	2026-10-31 19:56:45
+@@ -0,0 +1,330 @@
++package torrent
++
++import (
++	"encoding/binary"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"runtime"
++	"sync"
++	"testing"
++	"time"
++	"weak"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/anacrolix/torrent/bencode"
++	"github.com/anacrolix/torrent/internal/testutil"
++	"github.com/anacrolix/torrent/metainfo"
++)
++
++// Tests for a torrent's regular (HTTP/UDP) trackers across dropping and
++// re-adding it, replacing its trackers, and announcing on demand.
++
++// announceLog is a stub HTTP tracker that records every announce and
++// answers with a fixed peer list and interval.
++type announceLog struct {
++	mu       sync.Mutex
++	events   []string // event of each announce, "" for a regular one
++	interval int
++	peers    []*net.TCPAddr
++}
++
++func (l *announceLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
++	l.mu.Lock()
++	l.events = append(l.events, r.URL.Query().Get("event"))
++	interval, peers := l.interval, l.peers
++	l.mu.Unlock()
++	var compact []byte
++	for _, p := range peers {
++		compact = append(compact, p.IP.To4()...)
++		compact = binary.BigEndian.AppendUint16(compact, uint16(p.Port))
++	}
++	b, _ := bencode.Marshal(map[string]any{"interval": interval, "peers": string(compact)})
++	_, _ = w.Write(b)
++}
++
++func (l *announceLog) snapshot() []string {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	return append([]string(nil), l.events...)
++}
++
++func (l *announceLog) count() int { return len(l.snapshot()) }
++
++func startAnnounceLog(t *testing.T, interval int, peers ...*net.TCPAddr) (*announceLog, string) {
++	l := &announceLog{interval: interval, peers: peers}
++	s := httptest.NewServer(l)
++	t.Cleanup(s.Close)
++	return l, s.URL + "/announce"
++}
++
++// dialCatcher is a TCP listener that notes every connection the client
++// makes to it: proof that the client was given its address as a peer.
++type dialCatcher struct {
++	l     net.Listener
++	mu    sync.Mutex
++	dials int
++}
++
++func newDialCatcher(t *testing.T) *dialCatcher {
++	l, err := net.Listen("tcp4", "127.0.0.1:0")
++	require.NoError(t, err)
++	d := &dialCatcher{l: l}
++	t.Cleanup(func() { _ = l.Close() })
++	go func() {
++		for {
++			c, err := l.Accept()
++			if err != nil {
++				return
++			}
++			d.mu.Lock()
++			d.dials++
++			d.mu.Unlock()
++			_ = c.Close()
++		}
++	}()
++	return d
++}
++
++func (d *dialCatcher) addr() *net.TCPAddr { return d.l.Addr().(*net.TCPAddr) }
++
++func (d *dialCatcher) count() int {
++	d.mu.Lock()
++	defer d.mu.Unlock()
++	return d.dials
++}
++
++func trackerTestClient(t *testing.T) *Client {
++	cfg := TestingConfig(t)
++	cfg.DisableTrackers = false
++	cl, err := NewClient(cfg)
++	require.NoError(t, err)
++	t.Cleanup(func() { cl.Close() })
++	return cl
++}
++
++// greeting is a torrent the client doesn't have the data for, so it wants
++// peers.
++func greeting(t *testing.T, trackers ...string) *metainfo.MetaInfo {
++	dir, mi := testutil.GreetingTestTorrent()
++	t.Cleanup(func() { _ = os.RemoveAll(dir) })
++	mi.AnnounceList = [][]string{trackers}
++	return mi
++}
++
++// addWanting adds a torrent and asks for all its data, so it wants peers
++// and dials those its trackers give it.
++func addWanting(t *testing.T, cl *Client, mi *metainfo.MetaInfo) *Torrent {
++	to, err := cl.AddTorrent(mi)
++	require.NoError(t, err)
++	to.DownloadAll()
++	return to
++}
++
++func eventuallyTrue(t *testing.T, within time.Duration, what string, cond func() bool) {
++	t.Helper()
++	deadline := time.Now().Add(within)
++	for time.Now().Before(deadline) {
++		if cond() {
++			return
++		}
++		time.Sleep(20 * time.Millisecond)
++	}
++	t.Fatalf("timed out waiting for %s", what)
++}
++
++// A torrent dropped and added again to the same client must be given the
++// peers its tracker returns. Unfixed, the dispatcher kept handing announce
++// results to the first (dropped) torrent object.
++func TestTrackerPeersReachTorrentReAddedAfterDrop(t *testing.T) {
++	peer := newDialCatcher(t)
++	log, trackerURL := startAnnounceLog(t, 1, peer.addr())
++	cl := trackerTestClient(t)
++	mi := greeting(t, trackerURL)
++
++	first := addWanting(t, cl, mi)
++	eventuallyTrue(t, 5*time.Second, "the first torrent to dial the tracker's peer", func() bool { return peer.count() > 0 })
++	first.Drop()
++
++	// Wait for the drop's "stopped" announce, so the next dial can only
++	// come from the new torrent.
++	eventuallyTrue(t, 5*time.Second, "the stopped announce", func() bool {
++		ev := log.snapshot()
++		return len(ev) > 0 && ev[len(ev)-1] == "stopped"
++	})
++	// The dispatcher reaches a dropped torrent only through a weak pointer
++	// and skips "stopped" if it has been garbage collected (upstream's
++	// design). Unused after Drop, the first torrent could be collected
++	// before its stopped announce, now and then, under load.
++	runtime.KeepAlive(first)
++	before := peer.count()
++	second := addWanting(t, cl, mi)
++	defer second.Drop()
++	eventuallyTrue(t, 10*time.Second, "the re-added torrent to dial the tracker's peer", func() bool { return peer.count() > before })
++}
++
++// Replacing a torrent's trackers stops the ones removed (one "stopped"
++// announce, then nothing), keeps announcing to the ones kept, and starts the
++// new ones. Unfixed, removed trackers kept being announced to, and a
++// tracker removed and later added back was never announced to again.
++func TestModifyTrackersStopsRemovedAndStartsNew(t *testing.T) {
++	removed, removedURL := startAnnounceLog(t, 1)
++	kept, keptURL := startAnnounceLog(t, 1)
++	added, addedURL := startAnnounceLog(t, 1)
++	cl := trackerTestClient(t)
++	to := addWanting(t, cl, greeting(t, removedURL, keptURL))
++	defer to.Drop()
++	eventuallyTrue(t, 5*time.Second, "both first trackers to be announced to", func() bool {
++		return removed.count() > 0 && kept.count() > 0
++	})
++
++	to.ModifyTrackers([][]string{{keptURL, addedURL}})
++	eventuallyTrue(t, 5*time.Second, "the new tracker to be announced to", func() bool { return added.count() > 0 })
++	require.Equal(t, "started", added.snapshot()[0], "a new tracker starts with a started event")
++	eventuallyTrue(t, 5*time.Second, "the removed tracker to be told stopped", func() bool {
++		ev := removed.snapshot()
++		return ev[len(ev)-1] == "stopped"
++	})
++	settled := removed.count()
++	keptBefore := kept.count()
++	time.Sleep(3 * time.Second) // three intervals
++	require.Equal(t, settled, removed.count(), "the removed tracker was announced to after its stopped event")
++	require.Greater(t, kept.count(), keptBefore, "the kept tracker stopped being announced to")
++	for _, ev := range kept.snapshot()[1:] {
++		require.NotEqual(t, "started", ev, "the kept tracker was started again")
++	}
++
++	// Adding the removed tracker back starts it again.
++	to.ModifyTrackers([][]string{{keptURL, addedURL, removedURL}})
++	eventuallyTrue(t, 5*time.Second, "the re-added tracker to be announced to", func() bool { return removed.count() > settled })
++	require.Equal(t, "started", removed.snapshot()[settled])
++}
++
++// Reannounce asks every tracker now, whatever interval it asked for, with a
++// regular announce (not a second "started").
++func TestReannounce(t *testing.T) {
++	log, trackerURL := startAnnounceLog(t, 1800)
++	cl := trackerTestClient(t)
++	to := addWanting(t, cl, greeting(t, trackerURL))
++	defer to.Drop()
++	eventuallyTrue(t, 5*time.Second, "the first announce", func() bool { return log.count() == 1 })
++	time.Sleep(500 * time.Millisecond)
++	require.Equal(t, 1, log.count(), "announced again before the half-hour interval")
++
++	to.Reannounce()
++	eventuallyTrue(t, 5*time.Second, "the reannounce", func() bool { return log.count() == 2 })
++	require.Equal(t, "", log.snapshot()[1], "a reannounce is a regular announce")
++	// And it doesn't keep announcing: the interval applies again.
++	time.Sleep(time.Second)
++	require.Equal(t, 2, log.count())
++}
++
++// Reannounce on a dropped torrent, or one without trackers, does nothing.
++func TestReannounceWithNothingToDo(t *testing.T) {
++	cl := trackerTestClient(t)
++	to, err := cl.AddTorrent(greeting(t))
++	require.NoError(t, err)
++	to.Reannounce()
++	to.Drop()
++	to.Reannounce()
++}
++
++// A torrent dropped and collected before its "stopped" announce is sent
++// (the dispatcher holds dropped torrents only by a weak pointer) must not
++// hold up the next torrent of that info hash. Unfixed, the skipped
++// announce was kept as a tracker error, so the re-added torrent waited out
++// the error back-off (a minute) before announcing at all. The collection
++// is made certain by pointing the weak pointer at an object nothing holds.
++func TestReAddAfterTheDroppedTorrentWasCollected(t *testing.T) {
++	log, trackerURL := startAnnounceLog(t, 1800)
++	cl := trackerTestClient(t)
++	mi := greeting(t, trackerURL)
++	first := addWanting(t, cl, mi)
++	eventuallyTrue(t, 5*time.Second, "the first announce", func() bool { return log.count() == 1 })
++
++	cl.lock()
++	for ih := range cl.regularTrackerAnnounceDispatcher.torrentForAnnounceRequests {
++		cl.regularTrackerAnnounceDispatcher.torrentForAnnounceRequests[ih] = weak.Make(&Torrent{})
++	}
++	cl.unlock()
++	runtime.GC()
++	runtime.GC()
++	first.Drop()
++	time.Sleep(200 * time.Millisecond) // the dispatcher skips the stopped announce
++
++	before := log.count()
++	second := addWanting(t, cl, mi)
++	defer second.Drop()
++	eventuallyTrue(t, 5*time.Second, "the re-added torrent's announce", func() bool { return log.count() > before })
++	require.Equal(t, "started", log.snapshot()[before], "the re-added torrent starts afresh")
++}
++
++// Dropping one torrent must not stop the client announcing for the others.
++// Unfixed, the dropped torrent's finished entry kept a zero "next announce"
++// time, which became the dispatcher timer's deadline, so the timer never
++// fired again for any tracker.
++func TestDroppingATorrentDoesNotStallOtherAnnounces(t *testing.T) {
++	gone, goneURL := startAnnounceLog(t, 1)
++	stays, staysURL := startAnnounceLog(t, 1)
++	cl := trackerTestClient(t)
++	dropped := addWanting(t, cl, greeting(t, goneURL))
++	// A second torrent of different content, on another tracker.
++	other := otherTorrent(t, "a different greeting, long enough to be its own torrent")
++	other.AnnounceList = [][]string{{staysURL}}
++	kept := addWanting(t, cl, other)
++	defer kept.Drop()
++	eventuallyTrue(t, 5*time.Second, "both trackers announced to", func() bool { return gone.count() > 0 && stays.count() > 0 })
++
++	dropped.Drop()
++	eventuallyTrue(t, 5*time.Second, "the dropped torrent's stopped", func() bool {
++		ev := gone.snapshot()
++		return ev[len(ev)-1] == "stopped"
++	})
++	runtime.KeepAlive(dropped) // see TestTrackerPeersReachTorrentReAddedAfterDrop
++	before := stays.count()
++	time.Sleep(3 * time.Second) // three intervals
++	require.Greater(t, stays.count(), before+1, "the other torrent stopped being announced after the drop")
++}
++
++// otherTorrent is a one-file torrent of content, whose data the client
++// doesn't have.
++func otherTorrent(t *testing.T, content string) *metainfo.MetaInfo {
++	dir := t.TempDir()
++	p := dir + "/other.txt"
++	require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
++	info := metainfo.Info{PieceLength: 16 << 10}
++	require.NoError(t, info.BuildFromFilePath(p))
++	mi := &metainfo.MetaInfo{}
++	var err error
++	mi.InfoBytes, err = bencode.Marshal(info)
++	require.NoError(t, err)
++	return mi
++}
++
++// A piece check that finishes after its torrent was dropped (the client
++// closing while a piece is hashed) updates the torrent's announcing once
++// more. By then forgetIfIdle may have forgotten its entries (the
++// "stopped" announce has gone), and that update must not expect them:
++// it panicked, taking down the whole process (found by Umbra's
++// TestVPNKillSwitch, one run in about a hundred).
++func TestALatePieceCheckOfADroppedTorrentDoesNotPanic(t *testing.T) {
++	gone, goneURL := startAnnounceLog(t, 1)
++	cl := trackerTestClient(t)
++	dropped := addWanting(t, cl, greeting(t, goneURL))
++	eventuallyTrue(t, 5*time.Second, "the tracker announced to", func() bool { return gone.count() > 0 })
++
++	dropped.Drop()
++	eventuallyTrue(t, 5*time.Second, "the dropped torrent's stopped", func() bool {
++		ev := gone.snapshot()
++		return ev[len(ev)-1] == "stopped"
++	})
++	// What the late piece hasher does when it lets go of the client's lock.
++	require.NotPanics(t, func() {
++		cl.lock()
++		dropped.deferUpdateRegularTrackerAnnouncing()
++		cl.unlock()
++	})
++	runtime.KeepAlive(dropped)
++}

@@ -1,0 +1,113 @@
+# A version tag (v0.1.0 and so on) makes a release:
+#
+# 1. CI's checks, on the tagged commit.
+# 2. The container image for amd64 and arm64, pushed to
+#    ghcr.io/saltglass/umbra as the version (0.1.0), its minor (0.1) and
+#    latest.
+# 3. A GitHub release with that version's notes from CHANGELOG.md and a
+#    Linux binary for each architecture (the web app is inside).
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # No QEMU: the Dockerfile cross-compiles, and the final stage only
+      # copies files.
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          flavor: latest=true
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ github.ref_name }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  release:
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            third_party/anacrolix-torrent/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build the web app and the binaries
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          (cd web && npm ci && npm run build)
+          mkdir -p dist/pkg
+          cp LICENSE README.md CHANGELOG.md dist/pkg/
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X github.com/saltglass/umbra/internal/buildinfo.Version=${VERSION}" \
+              -o dist/pkg/umbra ./cmd/umbra
+            tar -czf "dist/umbra-${VERSION}-linux-${arch}.tar.gz" -C dist/pkg .
+          done
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+
+      - name: This version's notes from CHANGELOG.md
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          # The lines under "## 0.1.0 (...)" up to the next "## ".
+          awk -v v="${VERSION#v}" '
+            /^## / { if (found) exit; if (index($0, "## " v " ") == 1) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          test -s notes.md || (echo "CHANGELOG.md has no section for ${VERSION#v}" && exit 1)
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          gh release create "$VERSION" --title "Umbra ${VERSION#v}" \
+            --notes-file notes.md dist/*.tar.gz dist/SHA256SUMS

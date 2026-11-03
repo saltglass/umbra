@@ -1,0 +1,24 @@
+# Local data (SQLite DB, generated secret key) from `just dev`
+/data/
+
+# Build output
+/bin/
+/web/node_modules/
+/web/tsconfig.tsbuildinfo
+
+# The built UI is embedded from here; only the placeholder is committed.
+/internal/ui/dist/*
+!/internal/ui/dist/.gitkeep
+/tmp/
+
+# Editors and macOS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local credentials (never commit)
+*.env
+
+# Private notes for Claude (the maintainer's own deployment)
+CLAUDE.local.md

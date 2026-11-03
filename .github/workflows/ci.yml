@@ -1,0 +1,63 @@
+# Every push and pull request: lint, a check that generated code is up to
+# date, all tests (with the race detector) and a full build. On GitHub's
+# Linux runners, which are Intel/AMD: the Mac Umbra is developed on is ARM,
+# and some bugs only show on one (see CLAUDE.md, "ARM passing proves
+# nothing for Intel"). The release workflow runs this first, too.
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  GOLANGCI_LINT_VERSION: v2.14.0
+  JUST_VERSION: 1.58.0
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            third_party/anacrolix-torrent/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install just and golangci-lint
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -sSfL "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+            | tar -xz -C "$HOME/bin" just
+          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
+            | sh -s -- -b "$HOME/bin" "${GOLANGCI_LINT_VERSION}"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Lint
+        run: just lint
+
+      - name: Generated code is up to date
+        run: |
+          just gen
+          git diff --exit-code -- internal/api/gen web/src/api \
+            || (echo "Run 'just gen' and commit the result." && exit 1)
+
+      - name: Tests
+        run: just test
+
+      - name: Build
+        run: just build

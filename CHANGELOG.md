@@ -1,0 +1,40 @@
+# Changelog
+
+What changed in each version of Umbra, newest first.
+
+## 0.1.0 (2026-11-03)
+
+The first release.
+
+- **Torrents:** add from a .torrent file, a magnet link or a web address
+  (drop or paste anywhere on the page); download and seed; queueing;
+  categories, each with its folder, and tags; choosing files and their
+  priority; moving files while seeding; a folder for unfinished
+  downloads; recheck; editing trackers; "Files missing" when a finished
+  torrent's files are moved or deleted outside Umbra.
+- **Limits:** download and upload limits shared fairly between torrents,
+  per torrent and per category; slow mode, by hand or on a schedule; seed
+  goals (ratio, seeding time, time with nothing uploaded) that stop a
+  torrent, never remove it; downloads wait while the disk is nearly full.
+- **VPN:** WireGuard built in, with a kill switch (every torrent stops
+  while the tunnel is down), the address peers see in the top bar, and a
+  port forwarded by the VPN provider (AirVPN and others).
+- **The web app:** a live torrent list with filters, search, chosen
+  columns and bulk actions; details of each torrent (trackers, peers,
+  files); the settings; the log; the version under the logo; works on
+  a phone.
+- **Appearance:** two looks, Paper (the default) and Classic, each light
+  or dark; your own accent colour (kept readable automatically), fonts
+  for the interface, headings and numbers, and corner style
+  (Settings → Appearance). Fonts are bundled: the browser asks no
+  outside service for anything.
+- **Sign-in:** an account with a password, single sign-on with OpenID
+  Connect (tested with Authentik), an API key, addresses that need no
+  sign-in, trusted reverse proxies, and `umbra reset-auth`.
+- **qBittorrent's API** (as qBittorrent 5.3 speaks it), for Radarr,
+  Sonarr, Prowlarr, autobrr, cross-seed and dashboards, with an app
+  password of its own.
+- **Email notifications**, a **watch folder** for .torrent and .magnet
+  files, and **backups** (System → Backup, `umbra restore`).
+- Switching from qBittorrent by hand: files already on disk are checked,
+  not downloaded again (README → "Switching from qBittorrent").

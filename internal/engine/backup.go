@@ -1,0 +1,188 @@
+package engine
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/anacrolix/torrent/metainfo"
+	"github.com/anacrolix/torrent/storage"
+)
+
+// The engine's part of a backup (System → Backup): its torrent records,
+// which of each torrent's pieces are good, and the .torrent files. They are
+// written as plain files (the records and pieces as JSON) rather than as
+// copies of the databases, so a backup is taken safely while torrents run,
+// and doesn't depend on how the databases store them.
+//
+// The pieces are kept so a restored Umbra doesn't read every file again
+// (hours, for a big library); pieces not known to be good are checked
+// when it starts, as after any restart.
+
+// Names of the engine's files inside a backup.
+const (
+	BackupRecords  = "engine/records.json"
+	BackupPieces   = "engine/pieces.json"
+	backupTorrents = "engine/torrents/"
+)
+
+// Backup hands each of the engine's files for a backup to add, by its name
+// inside the backup: the records first, then the pieces, then the .torrent
+// files one at a time.
+func (e *Engine) Backup(add func(name string, data []byte) error) error {
+	e.mu.Lock()
+	if e.shut {
+		e.mu.Unlock()
+		return errClosed
+	}
+	var recs []record
+	pieces := map[string]string{}
+	var hashes []string
+	for _, en := range e.ents {
+		if en.rec.Pending {
+			continue // waiting in an Add dialog; never kept across a restart
+		}
+		recs = append(recs, e.recordNow(en))
+		if en.rec.HaveInfo {
+			hashes = append(hashes, en.rec.Hash)
+		}
+		if en.info != nil {
+			complete := e.pieceCompleteFunc(en)
+			bits := make([]byte, (en.info.NumPieces()+7)/8)
+			for i := range en.info.NumPieces() {
+				if complete(i) {
+					bits[i/8] |= 0x80 >> (i % 8)
+				}
+			}
+			pieces[en.rec.Hash] = base64.StdEncoding.EncodeToString(bits)
+		}
+	}
+	e.mu.Unlock()
+
+	b, err := json.Marshal(recs)
+	if err != nil {
+		return err
+	}
+	if err := add(BackupRecords, b); err != nil {
+		return err
+	}
+	if b, err = json.Marshal(pieces); err != nil {
+		return err
+	}
+	if err := add(BackupPieces, b); err != nil {
+		return err
+	}
+	for _, h := range hashes {
+		t, err := os.ReadFile(e.torrentPath(h))
+		if errors.Is(err, os.ErrNotExist) {
+			continue // removed meanwhile
+		}
+		if err != nil {
+			return err
+		}
+		if err := add(backupTorrents+h+".torrent", t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Restore puts the engine's files from a backup into a data folder whose
+// engine has never run (it refuses one that has).
+type Restore struct {
+	dir      string
+	records  []byte
+	pieces   []byte
+	torrents map[string][]byte
+}
+
+// NewRestore starts restoring into dataDir.
+func NewRestore(dataDir string) (*Restore, error) {
+	dir := filepath.Join(dataDir, "engine")
+	if _, err := os.Stat(filepath.Join(dir, "state.db")); err == nil {
+		return nil, fmt.Errorf("%s already has Umbra's torrent records: restore into an empty data folder", dataDir)
+	}
+	return &Restore{dir: dir, torrents: map[string][]byte{}}, nil
+}
+
+// Add takes one of the engine's files from the backup; it reports whether
+// the name was one of the engine's.
+func (r *Restore) Add(name string, data []byte) bool {
+	switch {
+	case name == BackupRecords:
+		r.records = data
+	case name == BackupPieces:
+		r.pieces = data
+	case strings.HasPrefix(name, backupTorrents):
+		hash := strings.TrimSuffix(path.Base(name), ".torrent")
+		if len(hash) != 40 || strings.Trim(hash, "0123456789abcdef") != "" {
+			return true // not one Umbra wrote; skipped
+		}
+		r.torrents[hash] = data
+	default:
+		return false
+	}
+	return true
+}
+
+// Finish writes the engine's databases and files, and says how many torrents
+// were restored.
+func (r *Restore) Finish() (int, error) {
+	if r.records == nil {
+		return 0, errors.New("the backup has no torrent records: it isn't one of Umbra's backups, or it's cut short")
+	}
+	var recs []record
+	if err := json.Unmarshal(r.records, &recs); err != nil {
+		return 0, fmt.Errorf("the backup's torrent records are damaged: %w", err)
+	}
+	pieces := map[string]string{}
+	if r.pieces != nil {
+		if err := json.Unmarshal(r.pieces, &pieces); err != nil {
+			return 0, fmt.Errorf("the backup's piece records are damaged: %w", err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(r.dir, torrentsDir), 0o750); err != nil {
+		return 0, err
+	}
+	for hash, data := range r.torrents {
+		if err := writeFileAtomic(filepath.Join(r.dir, torrentsDir, hash+".torrent"), data); err != nil {
+			return 0, err
+		}
+	}
+	st, err := openStore(r.dir)
+	if err != nil {
+		return 0, err
+	}
+	if err := st.save(recs...); err != nil {
+		_ = st.close()
+		return 0, err
+	}
+	if err := st.close(); err != nil {
+		return 0, err
+	}
+	pc, err := storage.NewBoltPieceCompletion(r.dir)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = pc.Close() }()
+	for hash, enc := range pieces {
+		bits, err := base64.StdEncoding.DecodeString(enc)
+		if err != nil || len(hash) != 40 {
+			continue // that torrent's pieces are checked when Umbra starts
+		}
+		ih := metainfo.NewHashFromHex(hash)
+		for i := range len(bits) * 8 {
+			if bits[i/8]&(0x80>>(i%8)) != 0 {
+				if err := pc.Set(metainfo.PieceKey{InfoHash: ih, Index: i}, true); err != nil {
+					return 0, err
+				}
+			}
+		}
+	}
+	return len(recs), nil
+}
