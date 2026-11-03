@@ -163,7 +163,7 @@ func runSwarm(ctx context.Context, logger *slog.Logger, api, dir, readOnly, trac
 		return err
 	}
 	var leeched []*metainfo.MetaInfo
-	for _, name := range []string{"Big.Buck.Bunny.2008.1080p.x264.mkv", "Sintel.2010.1080p.x264.mkv", "Apollo.11.Mission.Audio.1969", "Popeye.the.Sailor.1936.S01"} {
+	for _, name := range []string{"Kestrel.Bay.Lanterns.2021.1080p.x264.mkv", "Midnight.at.the.Glass.Observatory.2019.1080p.x264.mkv", "Harbour.Lights.Orchestra.Live.1971", "Captain.Comet.and.the.Gearbots.1958.S01"} {
 		leeched = append(leeched, mis[name])
 	}
 	go leech(ctx, fmt.Sprintf("127.0.0.1:%d", conn.ListenPort), leechRate, leeched, logger)

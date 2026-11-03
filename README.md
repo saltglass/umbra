@@ -3,6 +3,11 @@
 A self-hosted BitTorrent client with a web interface, and a drop-in
 replacement for qBittorrent.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/main-dark.png">
+  <img src="docs/screenshots/main-light.png" alt="Umbra's torrent list, with filters on the left and the chosen torrent's details below">
+</picture>
+
 - **One small program.** A single binary (or a small container image)
   with the web app inside, using about 100 to 200 MB of memory for 100
   torrents.
@@ -15,20 +20,60 @@ replacement for qBittorrent.
   deletes files without saying so first.
 - **Works with your apps.** Radarr, Sonarr, Prowlarr, autobrr,
   cross-seed and dashboards talk to it as if it were qBittorrent.
-- **A web app that works on a phone too:** a torrent list with live
-  updates, filters, categories and tags, choosing files, speed limits
-  with a schedule, seed goals, single sign-on, email notifications, a
-  watch folder and backups.
+- **A web app that works on a phone too.** See below.
 
-What it doesn't do: search indexers, manage a media library, or stream
-and play files. Those are other apps' jobs (Prowlarr, Radarr and Sonarr,
-Jellyfin or Emby). It has one account; RSS, creating torrents and several
-users may come later.
+The current release is 0.1.0 ([CHANGELOG.md](CHANGELOG.md)). Images for
+amd64 and arm64 are at `ghcr.io/saltglass/umbra`. Its qBittorrent API is
+tested against a real qBittorrent's recorded traffic.
 
-**Status: first release, 0.1.0.** Everything above works, and it's
-tested against a real qBittorrent's traffic. Images for amd64 and arm64
-are at `ghcr.io/saltglass/umbra` (`latest`, or a version such as
-`0.1.0`). See [CHANGELOG.md](CHANGELOG.md) and [PLAN.md](PLAN.md).
+## What it does
+
+- **Adding torrents:** a `.torrent` file, a magnet link or a web
+  address; drop or paste one anywhere on the page. A magnet link's files
+  show before anything downloads, and you can leave files out.
+- **The list:** live updates, sorting, search, filters by status,
+  category and tag, columns you choose (saved to your account), and
+  actions on many torrents at once. Each torrent's progress is a line
+  under its name.
+- **Each torrent's details:** its trackers (edit, add, reannounce), its
+  peers, and its files, each with a priority or left out.
+- **Categories and tags.** Each category has its own folder. Files can
+  be moved while seeding; a folder for unfinished downloads is optional.
+- **Speed limits** shared fairly between torrents, and set per torrent
+  or per category; **slow mode**, by hand or on a schedule.
+- **Seed goals:** a ratio, a seeding time, or a time with nothing
+  uploaded. At a goal a torrent stops; it's never removed.
+- **Queueing**, and downloads wait while the disk is nearly full.
+- **Problems in plain words:** a tracker that no longer knows a torrent,
+  a folder Umbra can't write to, or files that went missing ("Files
+  missing", with "Download again" and "Remove").
+- **Sign-in:** an account with a password, single sign-on with OpenID
+  Connect (tested with Authentik), an API key, addresses that need no
+  sign-in, and trusted reverse proxies.
+- **Email notifications**, a **watch folder** for `.torrent` and
+  `.magnet` files, **backups** made with one button, and the **log** in
+  the app.
+- **Appearance:** two looks, Paper and Classic, each light or dark. Your
+  own accent colour (kept readable automatically), fonts for the
+  interface, headings and numbers, and corner style. The fonts come with
+  Umbra, so the browser asks no outside service for anything.
+
+Umbra has one account. It doesn't search indexers, manage a media
+library, or stream and play files: those are other apps' jobs (Prowlarr,
+Radarr and Sonarr, Jellyfin or Emby).
+
+| | |
+|---|---|
+| ![A torrent's files in the Classic look, dark](docs/screenshots/classic-files.png) | ![Settings → Appearance: theme, look, accent colour and fonts](docs/screenshots/appearance.png) |
+| The Classic look, dark: a torrent's files, each with a priority | Settings → Appearance |
+
+<p>
+  <img src="docs/screenshots/phone-list.png" width="260" alt="The phone's list: filter chips and a card per torrent">
+  &nbsp;
+  <img src="docs/screenshots/phone-detail.png" width="260" alt="A torrent on the phone: progress, actions and its details">
+</p>
+
+On a phone, the list becomes cards and a torrent opens full screen.
 
 ## Install
 
@@ -156,7 +201,7 @@ its website (AirVPN: Client Area → Ports; Windscribe and others), enter
 it in Settings → VPN → "Forwarded port", and Umbra listens on it inside
 the tunnel (if the provider asks for a local port, give the same
 number). Umbra never opens a port on your router. Providers that hand
-out ports on request (ProtonVPN's NAT-PMP) aren't supported yet, and
+out ports on request (ProtonVPN's NAT-PMP) aren't supported, and
 Mullvad and IVPN no longer forward ports.
 
 ## Using it with Radarr, Sonarr and other apps
@@ -342,7 +387,8 @@ golangci-lint. `just` lists every task; the main ones:
 - `just dev`: the app at http://localhost:7979 with live reload, kept to
   this computer (`UMBRA_LOOPBACK_ONLY`: nothing beyond 127.0.0.1 is
   reached)
-- `just demo`: the same with about 30 made-up torrents that really
+- `just demo`: the same with about 30 made-up torrents (the ones in the
+  screenshots) that really
   download and seed, on this computer only (sign in as demo / umbra-demo)
 - `just test`, `just lint`: both must pass before committing
   (`git config core.hooksPath .githooks` enforces it)
@@ -351,8 +397,7 @@ golangci-lint. `just` lists every task; the main ones:
 - `just image-local`: a container image for this computer, as
   `ghcr.io/saltglass/umbra:dev`
 
-How it's built, and why, is in [CLAUDE.md](CLAUDE.md) and the plans in
-`docs/`.
+How it's built, and why, is in [CLAUDE.md](CLAUDE.md).
 
 ## License
 

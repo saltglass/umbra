@@ -9,8 +9,8 @@ import (
 	"github.com/saltglass/umbra/tools/internal/swarm"
 )
 
-// The demo's torrents. Their names are films, recordings and Linux images
-// that are free to share; their contents are all zeros, so the same name
+// The demo's torrents. Their films, shows and recordings are made up (so
+// screenshots show nobody's real work); the Linux images are real names; their contents are all zeros, so the same name
 // always gives the same torrent (and info hash) and nothing has to be stored
 // to seed them.
 
@@ -75,41 +75,41 @@ func episodes(prefix string, n int, size int64) []file {
 // catalog is the list in the order it is added: the fast ones first, so
 // they finish and leave their queue slots to the slow ones.
 var catalog = []item{
-	{name: "Big.Buck.Bunny.2008.1080p.x264.mkv", role: fast, category: "movies", tags: []string{"blender"}, files: single(276 * mb)},
-	{name: "Sintel.2010.1080p.x264.mkv", role: fast, category: "movies", tags: []string{"blender"}, files: single(412 * mb)},
-	{name: "Tears.of.Steel.2012.1080p.mkv", role: fast, category: "movies", tags: []string{"blender"}, files: single(358 * mb)},
-	{name: "Elephants.Dream.2006.1080p.mkv", role: fast, category: "movies", tags: []string{"blender"}, files: single(214 * mb)},
-	{name: "Cosmos.Laundromat.2015.1080p.mkv", role: fast, category: "movies", tags: []string{"blender"}, files: single(187 * mb)},
-	{name: "Night.of.the.Living.Dead.1968.720p", role: fast, category: "movies", tags: []string{"public-domain"}, private: true, files: []file{{"Night.of.the.Living.Dead.1968.720p.mkv", 298 * mb}, {"Night.of.the.Living.Dead.1968.720p.en.srt", 92 * kb}}},
-	{name: "Nosferatu.1922.Restored.720p.mkv", role: fast, category: "movies", tags: []string{"public-domain", "restored"}, private: true, files: single(231 * mb)},
-	{name: "Metropolis.1927.Restored.720p.mkv", role: fast, category: "movies", tags: []string{"public-domain", "restored"}, private: true, files: single(344 * mb)},
-	{name: "The.General.1926.720p.mkv", role: fast, category: "movies", tags: []string{"public-domain"}, private: true, files: single(166 * mb)},
+	{name: "Kestrel.Bay.Lanterns.2021.1080p.x264.mkv", role: fast, category: "movies", tags: []string{"favourites"}, files: single(276 * mb)},
+	{name: "Midnight.at.the.Glass.Observatory.2019.1080p.x264.mkv", role: fast, category: "movies", tags: []string{"favourites"}, files: single(412 * mb)},
+	{name: "The.Cartographers.Last.Map.2017.1080p.mkv", role: fast, category: "movies", tags: []string{"favourites"}, files: single(358 * mb)},
+	{name: "Saltmarsh.Summer.2016.1080p.mkv", role: fast, category: "movies", tags: []string{"favourites"}, files: single(214 * mb)},
+	{name: "Velvet.Static.2022.1080p.mkv", role: fast, category: "movies", tags: []string{"favourites"}, files: single(187 * mb)},
+	{name: "Night.Train.to.Orlov.1958.720p", role: fast, category: "movies", tags: []string{"classics"}, private: true, files: []file{{"Night.Train.to.Orlov.1958.720p.mkv", 298 * mb}, {"Night.Train.to.Orlov.1958.720p.en.srt", 92 * kb}}},
+	{name: "The.Clockmakers.Apprentice.1931.Restored.720p.mkv", role: fast, category: "movies", tags: []string{"classics", "restored"}, private: true, files: single(231 * mb)},
+	{name: "Iron.Gardens.1929.Restored.720p.mkv", role: fast, category: "movies", tags: []string{"classics", "restored"}, private: true, files: single(344 * mb)},
+	{name: "Captain.Brightwater.1933.720p.mkv", role: fast, category: "movies", tags: []string{"classics"}, private: true, files: single(166 * mb)},
 	{name: "debian-13.1.0-amd64-netinst.iso", role: fast, category: "linux", tags: []string{"iso"}, files: single(754 * mb)},
 	{name: "archlinux-2026.10.01-x86_64.iso", role: fast, category: "linux", tags: []string{"iso"}, files: single(1186 * mb)},
 	{name: "ubuntu-26.04-live-server-amd64.iso", role: fast, category: "linux", tags: []string{"iso"}, files: single(2 * gb)},
-	{name: "Apollo.11.Mission.Audio.1969", role: fast, category: "music", tags: []string{"public-domain"}, files: []file{{"01.Launch.flac", 48 * mb}, {"02.Translunar.Injection.flac", 61 * mb}, {"03.Lunar.Descent.flac", 77 * mb}, {"04.One.Small.Step.flac", 22 * mb}, {"05.Splashdown.flac", 39 * mb}, {"cover.jpg", 412 * kb}}},
-	{name: "78rpm.Collection.Vol.12", role: fast, category: "music", tags: []string{"public-domain", "keep"}, private: true, files: []file{{"Side.A/01.St.Louis.Blues.flac", 31 * mb}, {"Side.A/02.West.End.Blues.flac", 28 * mb}, {"Side.B/01.Tiger.Rag.flac", 26 * mb}, {"Side.B/02.Black.Bottom.Stomp.flac", 30 * mb}, {"notes.txt", 6 * kb}}},
-	{name: "Popeye.the.Sailor.1936.S01", role: fast, category: "tv", tags: []string{"public-domain"}, private: true, files: episodes("Popeye.the.Sailor.1936.S01", 8, 41*mb)},
-	{name: "The.Kid.1921.720p.mkv", role: pauseWhenDone, category: "movies", tags: []string{"public-domain"}, private: true, files: single(189 * mb)},
+	{name: "Harbour.Lights.Orchestra.Live.1971", role: fast, category: "music", tags: []string{"classics"}, files: []file{{"01.Overture.flac", 48 * mb}, {"02.Harbour.Lights.flac", 61 * mb}, {"03.Northern.Crossing.flac", 77 * mb}, {"04.Lantern.Waltz.flac", 22 * mb}, {"05.Last.Ferry.flac", 39 * mb}, {"cover.jpg", 412 * kb}}},
+	{name: "Shellac.Sessions.Vol.12", role: fast, category: "music", tags: []string{"classics", "keep"}, private: true, files: []file{{"Side.A/01.Cobblestone.Blues.flac", 31 * mb}, {"Side.A/02.Riverboat.Stomp.flac", 28 * mb}, {"Side.B/01.Copperline.Rag.flac", 26 * mb}, {"Side.B/02.Lamplighter.Shuffle.flac", 30 * mb}, {"notes.txt", 6 * kb}}},
+	{name: "Captain.Comet.and.the.Gearbots.1958.S01", role: fast, category: "tv", tags: []string{"classics"}, private: true, files: episodes("Captain.Comet.and.the.Gearbots.1958.S01", 8, 41*mb)},
+	{name: "The.Paper.Kite.1924.720p.mkv", role: pauseWhenDone, category: "movies", tags: []string{"classics"}, private: true, files: single(189 * mb)},
 
-	{name: "Blender.Open.Movies.Collection.2160p", role: slow, category: "movies", tags: []string{"blender", "4k"}, files: []file{{"Spring.2019.2160p.mkv", 1210 * mb}, {"Agent.327.2017.2160p.mkv", 980 * mb}, {"Hero.2018.2160p.mkv", 860 * mb}, {"Caminandes.Llamigos.2016.2160p.mkv", 640 * mb}, {"README.txt", 2 * kb}}},
-	{name: "Charade.1963.1080p.Remux.mkv", role: slow, category: "movies", tags: []string{"public-domain"}, private: true, files: single(9 * gb)},
-	{name: "His.Girl.Friday.1940.1080p.mkv", role: slow, category: "movies", tags: []string{"public-domain"}, private: true, files: single(5 * gb)},
-	{name: "Bonanza.S01.720p", role: slow, category: "tv", tags: []string{"public-domain"}, private: true, files: episodes("Bonanza.S01", 12, 540*mb)},
-	{name: "The.Cabinet.of.Dr.Caligari.1920.1080p.mkv", role: slow, category: "movies", tags: []string{"public-domain", "restored"}, private: true, files: single(4 * gb)},
+	{name: "Northlight.Collection.2160p", role: slow, category: "movies", tags: []string{"favourites", "4k"}, files: []file{{"Northlight.2019.2160p.mkv", 1210 * mb}, {"Northlight.Rising.2021.2160p.mkv", 980 * mb}, {"Northlight.Ember.2023.2160p.mkv", 860 * mb}, {"Northlight.Shorts.2024.2160p.mkv", 640 * mb}, {"README.txt", 2 * kb}}},
+	{name: "A.Ballad.for.Lowtown.1963.1080p.Remux.mkv", role: slow, category: "movies", tags: []string{"classics"}, private: true, files: single(9 * gb)},
+	{name: "The.Gilded.Switchboard.1940.1080p.mkv", role: slow, category: "movies", tags: []string{"classics"}, private: true, files: single(5 * gb)},
+	{name: "Frontier.Bells.S01.720p", role: slow, category: "tv", tags: []string{"classics"}, private: true, files: episodes("Frontier.Bells.S01", 12, 540*mb)},
+	{name: "The.Somnambulists.Garden.1920.1080p.mkv", role: slow, category: "movies", tags: []string{"classics", "restored"}, private: true, files: single(4 * gb)},
 	{name: "linuxmint-22.3-cinnamon-64bit.iso", role: slow, category: "linux", tags: []string{"iso"}, files: single(3 * gb)},
-	{name: "Plan.9.from.Outer.Space.1957.1080p.mkv", role: slow, category: "movies", tags: []string{"public-domain"}, private: true, files: single(6 * gb)},
+	{name: "Invaders.from.Planet.Zircon.1957.1080p.mkv", role: slow, category: "movies", tags: []string{"classics"}, private: true, files: single(6 * gb)},
 	{name: "openSUSE-Tumbleweed-DVD-x86_64-Current.iso", role: slow, category: "linux", tags: []string{"iso"}, files: single(4 * gb)},
-	{name: "The.Lucy.Show.S01.720p", role: slow, category: "tv", tags: []string{"public-domain"}, private: true, files: episodes("The.Lucy.Show.S01", 10, 380*mb)},
+	{name: "The.Marigold.Hour.S01.720p", role: slow, category: "tv", tags: []string{"classics"}, private: true, files: episodes("The.Marigold.Hour.S01", 10, 380*mb)},
 	{name: "Fedora-Workstation-Live-x86_64-43.iso", role: slow, category: "linux", tags: []string{"iso"}, files: single(2400 * mb)},
 
-	{name: "Detour.1945.1080p.mkv", role: paused, category: "movies", tags: []string{"public-domain"}, private: true, files: single(3 * gb)},
+	{name: "Long.Road.to.Carver.Falls.1945.1080p.mkv", role: paused, category: "movies", tags: []string{"classics"}, private: true, files: single(3 * gb)},
 	{name: "debian-13.1.0-amd64-DVD-1.iso", role: paused, category: "linux", tags: []string{"iso", "keep"}, files: single(4 * gb)},
 
-	{name: "The.Last.Man.on.Earth.1964.1080p.mkv", role: noPeers, category: "movies", tags: []string{"public-domain"}, private: true, files: single(7 * gb)},
-	{name: "Carnival.of.Souls.1962.1080p.mkv", role: unregistered, category: "movies", private: true, files: single(5 * gb)},
-	{name: "Dementia.13.1963.1080p", role: magnetNoDetails, category: "movies"},
-	{name: "Reefer.Madness.1936.720p.mkv", role: unwritable, files: single(700 * mb)},
+	{name: "The.Final.Lamplighter.1964.1080p.mkv", role: noPeers, category: "movies", tags: []string{"classics"}, private: true, files: single(7 * gb)},
+	{name: "Harvest.of.Ghosts.1962.1080p.mkv", role: unregistered, category: "movies", private: true, files: single(5 * gb)},
+	{name: "Thirteen.Doors.1963.1080p", role: magnetNoDetails, category: "movies"},
+	{name: "Hollow.Hymns.1936.720p.mkv", role: unwritable, files: single(700 * mb)},
 }
 
 // metaInfo builds the item's .torrent, announcing to the demo tracker.
