@@ -60,29 +60,20 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { type LookPreset, presets } from "@/lib/look";
 import { applyAppearance } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 /**
- * Every building block in every look and both themes, to check them once
- * rather than on every screen (development only: the route exists only in
- * `just dev`). Static pieces are shown for each look, dark and light side
- * by side; menus, dialogs and toasts open over the page, in the page's
- * look and theme (switch them at the top).
+ * Every building block in both themes, to check them once rather than on
+ * every screen (development only: the route exists only in `just dev`).
+ * Static pieces are shown dark and light side by side; menus, dialogs and
+ * toasts open over the page, in the page's theme (switch it at the top).
  */
 export function ComponentsPage() {
   const [light, setLight] = useState(document.documentElement.classList.contains("light"));
-  const [preset, setPreset] = useState<LookPreset>(
-    (document.documentElement.dataset.look as LookPreset | undefined) ?? "paper",
-  );
   const setTheme = (l: boolean) => {
-    applyAppearance(l ? "light" : "dark", { preset });
+    applyAppearance(l ? "light" : "dark", {});
     setLight(l);
-  };
-  const setLook = (p: LookPreset) => {
-    applyAppearance(light ? "light" : "dark", { preset: p });
-    setPreset(p);
   };
   return (
     <div className="h-full overflow-auto bg-bg">
@@ -91,17 +82,6 @@ export function ComponentsPage() {
         <h1 className="m-0 text-base font-[650]">Building blocks</h1>
         <span className="text-fg-3">development only</span>
         <span className="flex-1" />
-        <span className="text-fg-2">Page look:</span>
-        {(Object.keys(presets) as LookPreset[]).map((p) => (
-          <Button
-            key={p}
-            variant={p === preset ? "primary" : "default"}
-            aria-pressed={p === preset}
-            onClick={() => setLook(p)}
-          >
-            {presets[p].label}
-          </Button>
-        ))}
         <span className="text-fg-2">Page theme: light</span>
         <Switch checked={light} onCheckedChange={setTheme} aria-label="Light page theme" />
       </header>
@@ -518,7 +498,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** Shows children in every look, each in its dark and light theme, side by side. */
+/** Shows children in the dark and light themes, side by side. */
 function Both({
   title,
   children,
@@ -530,21 +510,13 @@ function Both({
   return (
     <section>
       <h2 className="m-0 mb-2 text-sm font-[650] text-fg-2">{title}</h2>
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-4">
-        {(Object.keys(presets) as LookPreset[]).flatMap((look) =>
-          (["dark", "light"] as const).map((t) => (
-            <div
-              key={`${look}-${t}`}
-              data-look={look}
-              className={cn(t, "rounded-lg border border-border bg-bg p-4 text-fg")}
-            >
-              <div className="mb-2 text-xs text-fg-3">
-                {presets[look].label}, {t}
-              </div>
-              {render(`${title.replace(/\W+/g, "-")}-${look}-${t}`)}
-            </div>
-          )),
-        )}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        {(["dark", "light"] as const).map((t) => (
+          <div key={t} className={cn(t, "rounded-lg border border-border bg-bg p-4 text-fg")}>
+            <div className="mb-2 text-xs text-fg-3">{t}</div>
+            {render(`${title.replace(/\W+/g, "-")}-${t}`)}
+          </div>
+        ))}
       </div>
     </section>
   );

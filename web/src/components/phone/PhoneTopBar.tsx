@@ -17,24 +17,16 @@ import type { Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 /**
- * The phone's top bar (umbra.css .ptop): the logo, the VPN with the IP
- * peers see, and ☰, which opens the menu: the pages, slow mode, the theme
- * and sign out (what the desktop's top bar and account menu hold).
+ * The phone's top bar (umbra.css .ptop): ☰, which opens the menu from the
+ * same side (the pages, slow mode, the theme and sign out: what the
+ * desktop's top bar and account menu hold), the logo, and the VPN with
+ * the IP peers see.
  */
 export function PhoneTopBar({ transfer }: { transfer?: Transfer }) {
   const [open, setOpen] = useState(false);
   const version = useVersion();
   return (
-    <header className="rule-b flex h-[52px] flex-none items-center gap-2.5 bg-[var(--topbar-bg)] pt-[env(safe-area-inset-top)] pr-1 pl-3.5">
-      <Link
-        to="/"
-        className="text-fg no-underline"
-        aria-label={`Umbra${version ? ` ${version}` : ""}: the torrent list`}
-      >
-        <Logo note={version} />
-      </Link>
-      <span className="flex-1" />
-      <VpnPopover trigger={<VpnIndicator transfer={transfer} compact />} />
+    <header className="rule-b flex h-[52px] flex-none items-center gap-1.5 bg-[var(--topbar-bg)] pt-[env(safe-area-inset-top)] pr-3.5 pl-1">
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger asChild>
           <Button variant="ghost" size="icon" className="size-11" aria-label="Menu">
@@ -45,6 +37,15 @@ export function PhoneTopBar({ transfer }: { transfer?: Transfer }) {
           <PhoneMenu transfer={transfer} onClose={() => setOpen(false)} />
         </SheetContent>
       </Dialog>
+      <Link
+        to="/"
+        className="text-fg no-underline"
+        aria-label={`Umbra${version ? ` ${version}` : ""}: the torrent list`}
+      >
+        <Logo note={version} />
+      </Link>
+      <span className="flex-1" />
+      <VpnPopover trigger={<VpnIndicator transfer={transfer} compact />} />
     </header>
   );
 }

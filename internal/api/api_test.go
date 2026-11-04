@@ -35,6 +35,8 @@ type env struct {
 	logger *slog.Logger
 	// mailer stands in for the mail server (notifications_test.go).
 	mailer *fakeMailer
+	// prefs is the preferences store, for writing what an older version saved.
+	prefs *prefs.Service
 }
 
 func newEnv(t *testing.T) *env {
@@ -66,11 +68,12 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(stopFeed)
 	go feed.Run(feedCtx)
 	mailer := &fakeMailer{}
+	preferences := prefs.New(db)
 	h := server.New(server.Options{
 		Logger:   logger,
 		Identify: a.Identify,
 		API: Router(Deps{
-			Settings: st, Auth: a, Preferences: prefs.New(db), Events: broker,
+			Settings: st, Auth: a, Preferences: preferences, Events: broker,
 			Torrents: svc, Feed: feed,
 			Logger: logger, Logs: logBuf, Mailer: mailer, Store: db, DataDir: t.TempDir(), StartedAt: time.Now(), Version: "test",
 		}),
@@ -78,7 +81,7 @@ func newEnv(t *testing.T) *env {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	jar, _ := cookiejar.New(nil)
-	return &env{srv: srv, settings: st, browser: &http.Client{Jar: jar}, logs: logBuf, logger: logger, mailer: mailer}
+	return &env{srv: srv, settings: st, browser: &http.Client{Jar: jar}, logs: logBuf, logger: logger, mailer: mailer, prefs: preferences}
 }
 
 // do sends a request as the browser (with its cookies) and decodes a JSON
@@ -234,25 +237,25 @@ func TestPreferences(t *testing.T) {
 	}
 }
 
-// The Appearance choices are saved and read back; a made-up font, look,
-// corner style or colour is refused.
+// The Appearance choices are saved and read back; a made-up font, corner
+// style or colour is refused.
 func TestPreferencesLook(t *testing.T) {
 	e := newEnv(t)
 	e.do(t, "POST", "/auth/setup", `{"username":"dan","password":"a-good-password"}`, nil)
 
-	good := `{"look":{"preset":"classic","accent":"#1F5FA8","corners":"round","fontInterface":"inter","fontHeadings":"interface","fontNumbers":"device"}}`
+	good := `{"look":{"accent":"#1F5FA8","corners":"round","fontInterface":"inter","fontHeadings":"interface","fontNumbers":"device"}}`
 	if c := e.do(t, "PUT", "/me/preferences", good, nil); c != 200 {
 		t.Fatalf("save: %d", c)
 	}
 	var p map[string]any
 	e.do(t, "GET", "/me/preferences", "", &p)
 	look, _ := p["look"].(map[string]any)
-	if look["preset"] != "classic" || look["accent"] != "#1F5FA8" || look["fontHeadings"] != "interface" {
+	if look["accent"] != "#1F5FA8" || look["fontHeadings"] != "interface" {
 		t.Errorf("read back %v", p)
 	}
 
 	for name, bad := range map[string]string{
-		"unknown look":       `{"look":{"preset":"neon"}}`,
+		"looks are gone":     `{"look":{"preset":"paper"}}`,
 		"colour name":        `{"look":{"accent":"red"}}`,
 		"short colour":       `{"look":{"accent":"#fff"}}`,
 		"colour with script": `{"look":{"accent":"#c8391a;background:url(x)"}}`,
@@ -264,6 +267,32 @@ func TestPreferencesLook(t *testing.T) {
 		if c := e.do(t, "PUT", "/me/preferences", bad, nil); c != 400 && c != 422 {
 			t.Errorf("%s: %d, want 400 or 422", name, c)
 		}
+	}
+}
+
+// Preferences saved by an older version come back without the fields the
+// spec no longer has (look.preset, gone in 0.2.0), so the browser, which
+// sends back what it read, can still save.
+func TestPreferencesDropFieldsNoLongerInTheSpec(t *testing.T) {
+	e := newEnv(t)
+	e.do(t, "POST", "/auth/setup", `{"username":"dan","password":"a-good-password"}`, nil)
+	var me map[string]any
+	e.do(t, "GET", "/auth/state", "", &me)
+	user, _ := me["user"].(map[string]any)
+	id, _ := user["id"].(float64)
+	old := `{"theme":"dark","look":{"preset":"classic","accent":"#8b5cf6"}}`
+	if err := e.prefs.Put(context.Background(), prefs.UserOwner(int64(id)), json.RawMessage(old)); err != nil {
+		t.Fatal(err)
+	}
+	var p map[string]any
+	e.do(t, "GET", "/me/preferences", "", &p)
+	look, _ := p["look"].(map[string]any)
+	if _, ok := look["preset"]; ok || look["accent"] != "#8b5cf6" || p["theme"] != "dark" {
+		t.Fatalf("read back %v", p)
+	}
+	body, _ := json.Marshal(p)
+	if c := e.do(t, "PUT", "/me/preferences", string(body), nil); c != 200 {
+		t.Errorf("saving what was read: %d", c)
 	}
 }
 

@@ -13,14 +13,13 @@
       // Apply the theme and look before the first paint, so nothing flashes.
       // The saved choices live on the server (preferences); these copies in
       // the browser only avoid a flash on load. Keep in step with
-      // src/lib/theme.ts. New installs start light, in the Paper look.
+      // src/lib/theme.ts. New installs start light.
       try {
         const root = document.documentElement;
         const t = localStorage.getItem("umbra.theme") || "light";
         const light = t === "light" || (t === "system" && matchMedia("(prefers-color-scheme: light)").matches);
         root.classList.toggle("light", light);
         const saved = JSON.parse(localStorage.getItem("umbra.look") || "null");
-        root.dataset.look = saved?.look || "paper";
         const vars = saved?.[light ? "light" : "dark"] || {};
         for (const k in vars) root.style.setProperty(k, vars[k]);
       } catch {}

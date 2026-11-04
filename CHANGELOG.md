@@ -2,6 +2,18 @@
 
 What changed in each version of Umbra, newest first.
 
+## 0.2.0 (not released yet)
+
+- **One look.** The Classic look (near-black violet with a violet-to-cyan
+  gradient) is gone, and so is the choice of look in Settings →
+  Appearance: Umbra is paper and ink, light or dark, with your own accent
+  colour, fonts and corners. Someone who had chosen Classic gets the
+  default fonts and corners; a chosen accent colour stays.
+- **The logo follows your accent colour,** light or dark. The browser
+  tab's icon keeps the original colours.
+- **On a phone, the menu button is on the left,** the side the menu
+  opens from.
+
 ## 0.1.0 (2026-11-03)
 
 The first release.

@@ -33,43 +33,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
   const root = document.documentElement;
   root.removeAttribute("style");
-  root.removeAttribute("data-look");
   root.classList.remove("light");
   localStorage.clear();
 });
 
 describe("Settings → Appearance", () => {
-  it("starts on Paper, light, and switching to Classic saves the look (keeping the theme)", async () => {
+  it("starts light, with no choice of look (there is one), and saves a theme change", async () => {
     const server = fakePreferences({ theme: "light" });
     render(<AppearancePage />, { wrapper });
-    expect(await screen.findByRole("radio", { name: /^Paper/ })).toBeChecked();
-    expect(screen.getByRole("radio", { name: "Light" })).toBeChecked();
-
-    await userEvent.click(screen.getByRole("radio", { name: /^Classic/ }));
-    await waitFor(() =>
-      expect(server.last()).toEqual({ theme: "light", look: { preset: "classic" } }),
-    );
-    // And the page takes it at once.
-    await waitFor(() => expect(document.documentElement.dataset.look).toBe("classic"));
+    expect(await screen.findByRole("radio", { name: "Light" })).toBeChecked();
+    expect(screen.queryByRole("radiogroup", { name: "Look" })).toBeNull();
+    await userEvent.click(screen.getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(server.last()).toEqual({ theme: "dark" }));
   });
 
-  it("choosing a look puts its own accent, fonts and corners back", async () => {
-    const server = fakePreferences({
-      look: { preset: "paper", accent: "#1f5fa8", corners: "round", fontInterface: "inter" },
-    });
-    render(<AppearancePage />, { wrapper });
-    await userEvent.click(await screen.findByRole("radio", { name: /^Classic/ }));
-    await waitFor(() => expect(server.last()).toEqual({ look: { preset: "classic" } }));
-  });
-
-  it("takes a suggested accent, and 'the look's own' clears it", async () => {
+  it("takes a suggested accent, and 'the default' clears it", async () => {
     const server = fakePreferences({});
     render(<AppearancePage />, { wrapper });
     await userEvent.click(await screen.findByRole("button", { name: "#1f5fa8" }));
     await waitFor(() => expect(server.last()).toEqual({ look: { accent: "#1f5fa8" } }));
     expect(screen.getByRole("button", { name: "#1f5fa8" })).toHaveAttribute("aria-pressed", "true");
 
-    await userEvent.click(screen.getByRole("button", { name: "Paper's own" }));
+    await userEvent.click(screen.getByRole("button", { name: "The default" }));
     await waitFor(() => expect(server.last()?.look).toEqual({}));
   });
 
@@ -119,14 +104,14 @@ describe("Settings → Appearance", () => {
 
   it("puts a look's defaults back with one button", async () => {
     const server = fakePreferences({
-      look: { preset: "classic", accent: "#ec4899", corners: "sharp" },
+      look: { accent: "#ec4899", corners: "round", fontInterface: "inter" },
     });
     render(<AppearancePage />, { wrapper });
     await userEvent.click(
       await screen.findByRole("button", {
-        name: "Put back Classic's own accent, fonts and corners",
+        name: "Put back the default accent, fonts and corners",
       }),
     );
-    await waitFor(() => expect(server.last()).toEqual({ look: { preset: "classic" } }));
+    await waitFor(() => expect(server.last()).toEqual({ look: {} }));
   });
 });

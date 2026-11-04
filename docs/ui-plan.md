@@ -7,28 +7,27 @@ overlay), `Settings` (Speed, VPN, Logs), `Phone` (list and detail),
 `VpnStates`. The mockups are a reference: everything is re-implemented in
 React. Copy in the mockups is kept word for word.
 
-**Since M7 (2026-11-03) the look is themable** (docs/m7-plan.md): the
-canvas still sets the layout and the copy; how it looks comes from a
-*look*. Paper ("Paper and ink", Dan's choice from four mockups) is the
-default; Classic is the canvas's own violet look. Each person can pick a
-look, an accent colour, three fonts and a corner style in Settings →
-Appearance.
+**Since M7 (2026-11-03) the look is Paper and ink** (docs/m7-plan.md),
+Dan's choice from four mockups: the canvas still sets the layout and the
+copy. Each person can pick an accent colour, three fonts and a corner
+style in Settings → Appearance. (The canvas's own violet look, Classic,
+was offered beside it until 0.2.0.)
 
 ## Where things live
 
 ```
 web/                          React app (Vite), built into internal/ui/dist
-  src/styles/tokens.css       each look's palettes (dark the base, .light
-                              over it) and its shape (section titles, labels,
-                              rules, sidebar, bar ends, down/up colours) and
-                              its own fonts and corners. A look is edited here.
+  src/styles/tokens.css       the palettes (dark the base, .light over it),
+                              the shape (section titles, labels, rules,
+                              sidebar, bar ends, down/up colours) and the
+                              default fonts and corners
   src/styles/globals.css      Tailwind layers; maps tokens onto shadcn's names;
                               the shape utilities (section-title,
                               column-label, rule-t, rule-b)
   src/styles/fonts.ts         every font offered, bundled
-  src/lib/look.ts             the looks, fonts and corner scales on offer, and
+  src/lib/look.ts             the defaults, fonts and corner scales on offer, and
                               fitting any accent colour so it stays readable
-  src/lib/theme.ts            applies mode and look to the page (and the copy
+  src/lib/theme.ts            applies the mode and choices to the page (and the copy
                               index.html applies before the first paint)
   src/components/ui/          shadcn primitives, restyled through tokens
   src/api/                    generated types (openapi-typescript) + query hooks
@@ -36,32 +35,32 @@ web/                          React app (Vite), built into internal/ui/dist
 
 Fonts: ten families bundled with the app (@fontsource, Latin only), never
 loaded from Google, so a self-hosted install makes no outside requests.
-Interface: Instrument Sans (Paper), Inter (Classic), IBM Plex Sans,
-Source Sans 3. Headings: Newsreader (Paper), Source Serif 4, Fraunces, or
-the interface font (Classic). Numbers: Spline Sans Mono (Paper), JetBrains
-Mono (Classic), IBM Plex Mono, or the interface font. Each slot can also be
+Interface: Instrument Sans (the default), Inter, IBM Plex Sans,
+Source Sans 3. Headings: Newsreader (the default), Source Serif 4, Fraunces,
+or the interface font. Numbers: Spline Sans Mono (the default), JetBrains
+Mono, IBM Plex Mono, or the interface font. Each slot can also be
 the device's own. Every figure (sizes, speeds, times, dates, counts) is in
 the Numbers font; page and dialog titles, the sidebar's sections and the
 chosen torrent's name in the Headings font.
 
 Icons: lucide-react (shadcn's default; same 1.75 stroke look as the mockups'
 icons, and it has Turtle and Magnet). The logo is the Umbra mark
-(`icons/umbra-icon.svg`, drawn in `components/Logo.tsx`) in its own colours.
+(`icons/umbra-icon.svg`, drawn in `components/Logo.tsx`) in the accent
+colour, following the person's own; its eclipse is `--logo-shadow`.
 
 ### Tokens
 
-Every look sets the same names; components use only these (a test fails
-on a hard-coded colour in a component). Paper's values below; Classic's
-are the canvas's (`umbra.css`).
+Components use only these (a test fails on a hard-coded colour in a
+component).
 
-| Token | Paper dark | Paper light | Used for |
+| Token | Dark | Light | Used for |
 |---|---|---|---|
 | `--bg` | #14120f | #f3eee3 | page |
 | `--panel`, `--panel-2`, `--raised` | #1b1813, #211e18, #272319 | #faf6ec, #ece5d6, #fffdf8 | bars, the sidebar (panel-2), popovers |
 | `--border`, `--border-2`, `--rule` | #2a261e, #3d3729, #6a624f | #ddd5c4, #a79c84, #1b2233 | hairlines; inputs; the strong rules |
 | `--fg`, `--fg-2`, `--fg-3` | #f0eadc, #bdb6a4, #9d9684 | #1b2233, #3d4558, #5e6578 | text levels |
 | `--accent`, `--accent-2`, `--accent-text` | #ff7a59, #f2b566, #ff8f72 | #c8391a, #1f5fa8, #b0300f | the accent; text in it |
-| `--grad` | the accent, flat | same | Classic's violet → cyan; Paper has no gradient |
+| `--grad` | the accent, flat | same | the primary button, downloading bars, active states |
 | `--ink` | #1a0f0b | #ffffff | text on the accent |
 | `--down`, `--up` | accent text, info | same | download and upload |
 | `--ok/--warn/--bad/--info` (+ `-bg`) | | | statuses, badges, banners |
@@ -125,7 +124,7 @@ shadcn's names map onto these (`--background`→`--bg`, `--card`→`--panel`,
 | Sonner (toast) | action results, "Download finished", Undo |
 | Sheet | phone menu |
 | Badge | tab counts, peer flags, "Always on" |
-| Progress | thin bar, and the line under each torrent's name (M7); variants: downloading (the accent), seeding, paused, checking, error; ends square in Paper, round in Classic |
+| Progress | thin bar, and the line under each torrent's name (M7); variants: downloading (the accent), seeding, paused, checking, error; ends square |
 | Switch | slow mode, schedule, auto-scroll |
 | Select | category, file priority, log torrent filter |
 | Checkbox | rows, file tree (with indeterminate), columns menu |

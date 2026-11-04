@@ -1,5 +1,8 @@
 # M7 plan: a look of its own
 
+> **Since 0.2.0 (2026-11-04)** Classic is gone: Paper is Umbra's only look,
+> with each person's accent, fonts and corners. This plan is kept as it was.
+
 Written 2026-11-03, after Dan saw four mockups (a canvas: Instrument
 panel, Eclipse, Paper and ink, and today's look) and chose **Paper and
 ink, but themable, including the choice of font**. The reason: Umbra

@@ -168,8 +168,7 @@ function NavItem({
       aria-current={active ? "true" : undefined}
       className={cn(
         "flex h-[30px] w-full flex-none cursor-pointer items-center gap-[9px] rounded-sm border-0 border-b border-[var(--nav-rule)] bg-transparent px-2.5 text-left font-medium text-fg-2 hover:bg-hover hover:text-fg",
-        // The chosen filter: a tinted row with an edge (Classic), or the
-        // accent's text in bold (Paper); tokens.css → --nav-*.
+        // The chosen filter: the accent's text in bold; tokens.css → --nav-*.
         active &&
           "bg-[var(--nav-active-bg)] font-semibold text-[var(--nav-active-fg)] shadow-[inset_2px_0_0_var(--nav-active-edge)] hover:text-[var(--nav-active-fg)] [&>svg]:text-accent-text",
         error && "text-bad",

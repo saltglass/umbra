@@ -2,10 +2,9 @@ import { cn } from "@/lib/utils";
 
 /**
  * The thin progress bar (umbra.css .pbar), and the progress line under a
- * torrent's name (M7). The accent (Classic's gradient) is only for a
- * downloading torrent; finished ones are the seeding green, paused grey,
- * checking amber, broken red. Its ends are square in Paper, round in
- * Classic (tokens.css → --bar-radius).
+ * torrent's name (M7). The accent is only for a downloading torrent;
+ * finished ones are the seeding green, paused grey, checking amber, broken
+ * red. Its ends are square (tokens.css → --bar-radius).
  */
 const fills = {
   downloading: "bg-grad",

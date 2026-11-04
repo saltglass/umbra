@@ -57,8 +57,8 @@
   --color-up: var(--up);
 
   /* Fonts and corners are the person's choice (Settings → Appearance), set
-     as --ff-* and --r-* on <html> by src/lib/look.ts; each look's own are
-     in tokens.css, for a page that has no choices applied yet. */
+     as --ff-* and --r-* on <html> by src/lib/look.ts; the defaults are in
+     tokens.css, for a page that has no choices applied yet. */
   --font-sans: var(--ff-sans);
   --font-display: var(--ff-display);
   --font-mono: var(--ff-mono);

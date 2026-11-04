@@ -1081,10 +1081,9 @@ export interface components {
         };
         /**
          * @description How the interface looks (Settings → Appearance). Every field is
-         *     optional; what's left out comes from the preset (`paper`).
+         *     optional; what's left out is Umbra's default.
          */
         Look: {
-            preset?: components["schemas"]["LookPreset"];
             /**
              * @description The accent colour. The client nudges it per theme until it's
              *     visible and its text readable, so any colour is accepted.
@@ -1095,8 +1094,6 @@ export interface components {
             fontHeadings?: components["schemas"]["FontHeadings"];
             fontNumbers?: components["schemas"]["FontNumbers"];
         };
-        /** @enum {string} */
-        LookPreset: "paper" | "classic";
         /** @enum {string} */
         LookCorners: "sharp" | "soft" | "round";
         /** @enum {string} */

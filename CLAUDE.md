@@ -367,17 +367,17 @@ spoofed headers. Never weaken auth to make something work.
   UI" (private to Dan) for layout and copy; `docs/ui-plan.md` turns it into components and API calls.
   PLAN.md → "UI design" is the feature list. Keep the mockups' copy word
   for word; don't add qBittorrent features one by one.
-- **Looks** (`web/src/lib/look.ts`): a preset (Paper, the default;
-  Classic, the violet look) plus each person's accent, three fonts and
-  corner style (Settings → Appearance, saved in preferences). Palettes
-  live only in `web/src/styles/tokens.css` (per look, dark is the base and
-  `.light` overrides); fonts and radii come from `--ff-*` and `--r-*`.
-  No hard-coded colours in components: use the tokens (`bg-accent/15`
-  and the like for tints). Any accent is nudged until it's visible and its
-  text readable; `look.test.ts` checks every palette's contrast. Classic's
-  gradient is for the logo, downloading bars, the primary button and
-  active states; text on it is `--ink`. Paper has no gradient. New
-  installs start light.
+- **One look** (warm paper, ink and vermilion; light and dark), with each
+  person's accent, three fonts and corner style on top
+  (`web/src/lib/look.ts`; Settings → Appearance, saved in preferences).
+  The second look, Classic, was removed in 0.2.0 (Dan, 2026-11-04): don't
+  bring back looks or presets. The palettes live only in
+  `web/src/styles/tokens.css` (dark is the base, `.light` overrides);
+  fonts and radii come from `--ff-*` and `--r-*`. No hard-coded colours
+  in components: use the tokens (`bg-accent/15` and the like for tints).
+  Any accent is nudged until it's visible and its text readable;
+  `look.test.ts` checks every palette's contrast. No gradients: `--grad`
+  is the accent, flat. New installs start light.
 - No requests to outside services from the browser: fonts are bundled.
 - Main view is the torrent list (sortable, filterable, searchable,
   virtualized, user-chosen columns saved on the server, bulk actions), a
@@ -387,9 +387,9 @@ spoofed headers. Never weaken auth to make something work.
 - The top bar shows the VPN status **with the public IP peers see**.
 - Works on a phone.
 - Branding: the Umbra mark (`icons/umbra-icon.svg`, a shield with an
-  eclipse; drawn in `components/Logo.tsx`), in its own colours in every
-  look. Classic keeps the original palette (violet `#8b5cf6` → cyan
-  `#22d3ee`); Paper is warm paper, ink and vermilion. Light and dark.
+  eclipse; drawn in `components/Logo.tsx`) in the accent colour (the
+  person's own too), its eclipse `--logo-shadow`. The favicon and app
+  icons keep the mark's original violet and cyan.
 
 ## Working rules for Claude
 

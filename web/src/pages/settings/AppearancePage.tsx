@@ -15,16 +15,15 @@ import { usePreferences } from "@/hooks/preferences";
 import {
   accentVars,
   cornerScales,
+  defaults,
   deviceSans,
   headingFonts,
   interfaceFonts,
   type Look,
   type LookCorners,
-  type LookPreset,
   type Mode,
   numberFonts,
   parseHex,
-  presets,
   resolveLook,
 } from "@/lib/look";
 import type { Theme } from "@/lib/theme";
@@ -43,8 +42,8 @@ const corners: { id: LookCorners; label: string }[] = [
 ];
 
 /**
- * Settings → Appearance (M7): the theme, the look (Paper or Classic), and
- * the person's own accent colour, fonts and corners on top of it. Saved
+ * Settings → Appearance (M7): the theme, and the person's own accent
+ * colour, fonts and corners. Saved
  * with their preferences, so it follows them to other browsers; every
  * change shows at once.
  */
@@ -53,7 +52,6 @@ export function AppearancePage() {
   const { preferences, theme, setTheme, update } = usePreferences();
   const look: Look = preferences.look ?? {};
   const r = resolveLook(look);
-  const preset = presets[r.preset];
   const setLook = (change: Partial<Look>) => update({ look: { ...look, ...change } });
 
   return (
@@ -84,32 +82,13 @@ export function AppearancePage() {
       </Section>
 
       <Section
-        title="Look"
-        description="Choosing a look puts its own accent, fonts and corners back."
-      >
-        <div className="border-t border-border px-[18px] py-[13px]">
-          <RadioGroup
-            aria-label="Look"
-            value={r.preset}
-            onValueChange={(v) => update({ look: { preset: v as LookPreset } })}
-            className="grid gap-3 sm:grid-cols-2"
-          >
-            {(Object.keys(presets) as LookPreset[]).map((p) => (
-              <LookCard key={p} preset={p} />
-            ))}
-          </RadioGroup>
-        </div>
-      </Section>
-
-      <Section
         title="Accent colour"
         description="Buttons, progress and the chosen item. Any colour works: Umbra adjusts it where it would be hard to see or read."
       >
         <AccentPicker
           inputId={id.accent}
-          preset={r.preset}
           accent={r.accent}
-          swatches={preset.swatches}
+          swatches={defaults.swatches}
           onChange={(accent) => setLook({ accent })}
         />
       </Section>
@@ -178,8 +157,8 @@ export function AppearancePage() {
       </Section>
 
       <div className="flex justify-end">
-        <Button onClick={() => update({ look: { preset: r.preset } })}>
-          Put back {preset.label}'s own accent, fonts and corners
+        <Button onClick={() => update({ look: {} })}>
+          Put back the default accent, fonts and corners
         </Button>
       </div>
     </SettingsPage>
@@ -190,62 +169,14 @@ function stackOf(list: { id: string; stack: string | null }[], id: string): stri
   return list.find((f) => f.id === id)?.stack ?? deviceSans;
 }
 
-/** A look, as a card with a glimpse of its colours and type. */
-function LookCard({ preset }: { preset: LookPreset }) {
-  const p = presets[preset];
-  const light = p.surfaces.light;
-  const dark = p.surfaces.dark;
-  const headingStack =
-    p.fontHeadings === "interface"
-      ? stackOf(interfaceFonts, p.fontInterface)
-      : stackOf(headingFonts, p.fontHeadings);
-  return (
-    <label
-      htmlFor={`look-${preset}`}
-      className={cn(
-        "flex cursor-pointer flex-col gap-2.5 rounded-md border border-border-2 bg-panel-2 p-3",
-        "has-[[data-state=checked]]:border-accent has-[[data-state=checked]]:bg-sel",
-      )}
-    >
-      {/* Its four surfaces, light then dark, with each mode's accent on them. */}
-      <span
-        aria-hidden="true"
-        className="flex h-12 overflow-hidden rounded-sm border border-border"
-      >
-        {[light, dark].map((s) => (
-          <span
-            key={s.bg}
-            className="flex flex-1 items-end gap-1.5 p-2"
-            style={{ background: s.bg }}
-          >
-            <span className="h-5 flex-1 rounded-xs" style={{ background: s.panel }} />
-            <span className="h-5 w-6 rounded-xs" style={{ background: s.accent }} />
-          </span>
-        ))}
-      </span>
-      <span className="flex items-center gap-2.5">
-        <RadioItem id={`look-${preset}`} value={preset} />
-        <span className="min-w-0">
-          <span className="block text-base font-semibold" style={{ fontFamily: headingStack }}>
-            {p.label}
-          </span>
-          <span className="block text-[12.5px] text-fg-2">{p.note}</span>
-        </span>
-      </span>
-    </label>
-  );
-}
-
-/** The accent: the look's six suggestions, the look's own, or any colour. */
+/** The accent: six suggestions, the default, or any colour. */
 function AccentPicker({
   inputId,
-  preset,
   accent,
   swatches,
   onChange,
 }: {
   inputId: string;
-  preset: LookPreset;
   accent: string | null;
   swatches: string[];
   onChange: (accent: string | undefined) => void;
@@ -271,9 +202,7 @@ function AccentPicker({
 
   // Where Umbra had to move the colour, say so (per theme).
   const moved = accent
-    ? (["light", "dark"] as Mode[]).filter(
-        (m) => accentVars(accent, preset, m)["--accent"] !== accent,
-      )
+    ? (["light", "dark"] as Mode[]).filter((m) => accentVars(accent, m)["--accent"] !== accent)
     : [];
 
   const swatch = (label: string, value: string | undefined, style: CSSProperties) => {
@@ -301,7 +230,7 @@ function AccentPicker({
   return (
     <>
       <div className="flex flex-wrap items-center gap-2.5 border-t border-border px-[18px] py-[13px]">
-        {swatch(`${presets[preset].label}'s own`, undefined, {
+        {swatch("The default", undefined, {
           background: "var(--panel-2)",
           backgroundImage:
             "linear-gradient(135deg, transparent 46%, var(--fg-3) 46%, var(--fg-3) 54%, transparent 54%)",
@@ -313,7 +242,7 @@ function AccentPicker({
         help={
           moved.length > 0
             ? `Shown a little ${moved.length === 2 ? "differently in both themes" : `${moved[0] === "light" ? "darker in the light" : "lighter in the dark"} theme`}, so it stays easy to see and read.`
-            : "A colour from the picker, or typed as #rrggbb. Empty is the look's own."
+            : "A colour from the picker, or typed as #rrggbb. Empty is the default."
         }
         error={error}
         htmlFor={inputId}

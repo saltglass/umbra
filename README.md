@@ -53,9 +53,9 @@ tested against a real qBittorrent's recorded traffic.
 - **Email notifications**, a **watch folder** for `.torrent` and
   `.magnet` files, **backups** made with one button, and the **log** in
   the app.
-- **Appearance:** two looks, Paper and Classic, each light or dark. Your
-  own accent colour (kept readable automatically), fonts for the
-  interface, headings and numbers, and corner style. The fonts come with
+- **Appearance:** light or dark, your own accent colour (kept readable
+  automatically), fonts for the interface, headings and numbers, and
+  corner style. The fonts come with
   Umbra, so the browser asks no outside service for anything.
 
 Umbra has one account. It doesn't search indexers, manage a media
@@ -64,8 +64,8 @@ Radarr and Sonarr, Jellyfin or Emby).
 
 | | |
 |---|---|
-| ![A torrent's files in the Classic look, dark](docs/screenshots/classic-files.png) | ![Settings → Appearance: theme, look, accent colour and fonts](docs/screenshots/appearance.png) |
-| The Classic look, dark: a torrent's files, each with a priority | Settings → Appearance |
+| ![A torrent's files, dark, with a blue accent](docs/screenshots/files-dark.png) | ![Settings → Appearance: theme, accent colour and fonts](docs/screenshots/appearance.png) |
+| A torrent's files, each with a priority (dark, with a blue accent chosen) | Settings → Appearance |
 
 <p>
   <img src="docs/screenshots/phone-list.png" width="260" alt="The phone's list: filter chips and a card per torrent">

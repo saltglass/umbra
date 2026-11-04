@@ -48,7 +48,7 @@ export const columns: Column[] = [
     width: 220,
     grow: true,
     // The name, a note when there is one, and the torrent's progress as a
-    // line under them (every look: M7, Dan 2026-11-03).
+    // line under them (M7, Dan 2026-11-03).
     cell: (t) => (
       <span className="flex w-full min-w-0 flex-col justify-center">
         <span className="truncate font-medium" title={t.name}>

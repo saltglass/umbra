@@ -274,24 +274,6 @@ func (e LookCorners) Valid() bool {
 	}
 }
 
-// Defines values for LookPreset.
-const (
-	Classic LookPreset = "classic"
-	Paper   LookPreset = "paper"
-)
-
-// Valid indicates whether the value is a known member of the LookPreset enum.
-func (e LookPreset) Valid() bool {
-	switch e {
-	case Classic:
-		return true
-	case Paper:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for NotificationsSettingsSecurity.
 const (
 	NotificationsSettingsSecurityNone     NotificationsSettingsSecurity = "none"
@@ -738,7 +720,7 @@ type LogPage struct {
 }
 
 // Look How the interface looks (Settings → Appearance). Every field is
-// optional; what's left out comes from the preset (`paper`).
+// optional; what's left out is Umbra's default.
 type Look struct {
 	// Accent The accent colour. The client nudges it per theme until it's
 	// visible and its text readable, so any colour is accepted.
@@ -747,14 +729,10 @@ type Look struct {
 	FontHeadings  *FontHeadings  `json:"fontHeadings,omitempty"`
 	FontInterface *FontInterface `json:"fontInterface,omitempty"`
 	FontNumbers   *FontNumbers   `json:"fontNumbers,omitempty"`
-	Preset        *LookPreset    `json:"preset,omitempty"`
 }
 
 // LookCorners defines model for LookCorners.
 type LookCorners string
-
-// LookPreset defines model for LookPreset.
-type LookPreset string
 
 // MagnetLink defines model for MagnetLink.
 type MagnetLink struct {
@@ -885,7 +863,7 @@ type Preferences struct {
 	DetailPanelOpen   *bool `json:"detailPanelOpen,omitempty"`
 
 	// Look How the interface looks (Settings → Appearance). Every field is
-	// optional; what's left out comes from the preset (`paper`).
+	// optional; what's left out is Umbra's default.
 	Look             *Look `json:"look,omitempty"`
 	SidebarCollapsed *bool `json:"sidebarCollapsed,omitempty"`
 	Sort             *struct {

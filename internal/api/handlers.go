@@ -93,9 +93,15 @@ func (h *Handlers) GetPreferences(w http.ResponseWriter, r *http.Request) {
 		h.writeServiceError(w, r, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(doc)
+	// Only the fields the spec still has: one saved by an older version
+	// (such as look.preset, gone in 0.2.0) would otherwise come back, and
+	// the browser would send it again and have every save refused.
+	var p gen.Preferences
+	if err := json.Unmarshal(doc, &p); err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
 }
 
 // PutPreferences replaces this user's UI preferences. Only the fields in
@@ -170,9 +176,6 @@ var accentPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 // checkLook checks the shape of the Appearance choices. Whether a colour
 // is readable is the client's job (it nudges the accent per theme).
 func checkLook(errs *validation.Errors, l gen.Look) {
-	if l.Preset != nil && !l.Preset.Valid() {
-		errs.Add("look.preset", "Unknown look.")
-	}
 	if l.Accent != nil && !accentPattern.MatchString(*l.Accent) {
 		errs.Add("look.accent", "Use a colour like #c8391a.")
 	}

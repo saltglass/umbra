@@ -1,19 +1,20 @@
 /**
- * Umbra's looks: a preset (palette, corners, fonts) plus a person's own
- * choices on top (accent colour, three fonts, corner style), saved with their
- * preferences. The palettes themselves are in src/styles/tokens.css; this file
- * holds what the code needs to know about them (the surfaces an accent must
- * be readable on), the fonts and corner scales on offer, and the sums that
- * keep any accent colour visible and its text readable.
+ * Umbra's look: one design (warm paper and ink, light or dark) with a
+ * person's own choices on top (accent colour, three fonts, corner style),
+ * saved with their preferences. The palettes themselves are in
+ * src/styles/tokens.css; this file holds what the code needs to know about
+ * them (the surfaces an accent must be readable on), the defaults, the
+ * fonts and corner scales on offer, and the sums that keep any accent
+ * colour visible and its text readable. `look.test.ts` checks the contrast
+ * of every colour pair, and that the surfaces written here are the ones in
+ * tokens.css.
  *
- * Adding a look: a pair of palette blocks in tokens.css, an entry here, and
- * `look.test.ts` checks it (contrast of every colour pair; that the surfaces
- * written here are the ones in tokens.css).
+ * (Until 0.2.0 there was a second look, "Classic"; a saved `preset` is
+ * now ignored.)
  */
 import type { components } from "@/api/schema";
 
 export type Look = components["schemas"]["Look"];
-export type LookPreset = components["schemas"]["LookPreset"];
 export type LookCorners = components["schemas"]["LookCorners"];
 export type FontInterface = components["schemas"]["FontInterface"];
 export type FontHeadings = components["schemas"]["FontHeadings"];
@@ -105,92 +106,49 @@ export function fitMark(
   return color.toLowerCase();
 }
 
-/* ---------- presets ---------- */
+/* ---------- the defaults ---------- */
 
 /** The surfaces text and marks sit on, per mode: these mirror tokens.css. */
 export type Surfaces = {
   bg: string;
   panel: string;
   panel2: string;
-  /** The look's own accent in this mode (as tokens.css has it). */
+  /** The default accent in this mode (as tokens.css has it). */
   accent: string;
-  accent2: string;
   inkDark: string;
 };
 
-export type Preset = {
-  label: string;
-  note: string;
+/** What a person who has chosen nothing gets, and what "Put back" restores. */
+export const defaults: {
   corners: LookCorners;
   fontInterface: FontInterface;
   fontHeadings: FontHeadings;
   fontNumbers: FontNumbers;
-  /** Flat accent (Paper), or a gradient from the accent to --accent-2 (Classic). */
-  gradient: boolean;
   surfaces: Record<Mode, Surfaces>;
   swatches: string[];
-};
-
-export const presets: Record<LookPreset, Preset> = {
-  paper: {
-    label: "Paper",
-    note: "Warm paper and ink, one accent, thin rules.",
-    corners: "sharp",
-    fontInterface: "instrument-sans",
-    fontHeadings: "newsreader",
-    fontNumbers: "spline-sans-mono",
-    gradient: false,
-    surfaces: {
-      light: {
-        bg: "#f3eee3",
-        accent: "#c8391a",
-        panel: "#faf6ec",
-        panel2: "#ece5d6",
-        accent2: "#1f5fa8",
-        inkDark: "#1a0f0b",
-      },
-      dark: {
-        bg: "#14120f",
-        accent: "#ff7a59",
-        panel: "#1b1813",
-        panel2: "#211e18",
-        accent2: "#f2b566",
-        inkDark: "#1a0f0b",
-      },
+} = {
+  corners: "sharp",
+  fontInterface: "instrument-sans",
+  fontHeadings: "newsreader",
+  fontNumbers: "spline-sans-mono",
+  surfaces: {
+    light: {
+      bg: "#f3eee3",
+      panel: "#faf6ec",
+      panel2: "#ece5d6",
+      accent: "#c8391a",
+      inkDark: "#1a0f0b",
     },
-    swatches: ["#c8391a", "#1f5fa8", "#1f7a4d", "#7a3b8f", "#a96a00", "#475569"],
-  },
-  classic: {
-    label: "Classic",
-    note: "Near-black violet with a violet-to-cyan gradient.",
-    corners: "soft",
-    fontInterface: "inter",
-    fontHeadings: "interface",
-    fontNumbers: "jetbrains-mono",
-    gradient: true,
-    surfaces: {
-      light: {
-        bg: "#f3f2f8",
-        accent: "#8b5cf6",
-        panel: "#ffffff",
-        panel2: "#faf9fd",
-        accent2: "#22d3ee",
-        inkDark: "#06040c",
-      },
-      dark: {
-        bg: "#07060b",
-        accent: "#8b5cf6",
-        panel: "#0d0b14",
-        panel2: "#13101c",
-        accent2: "#22d3ee",
-        inkDark: "#06040c",
-      },
+    dark: {
+      bg: "#14120f",
+      panel: "#1b1813",
+      panel2: "#211e18",
+      accent: "#ff7a59",
+      inkDark: "#1a0f0b",
     },
-    swatches: ["#8b5cf6", "#3b82f6", "#ec4899", "#10b981", "#f59e0b", "#06b6d4"],
   },
+  swatches: ["#c8391a", "#1f5fa8", "#1f7a4d", "#7a3b8f", "#a96a00", "#475569"],
 };
-
-export const defaultPreset: LookPreset = "paper";
 
 /* ---------- fonts and corners on offer ---------- */
 
@@ -239,7 +197,6 @@ export const cornerScales: Record<LookCorners, [number, number, number, number, 
 /* ---------- resolving a look into CSS variables ---------- */
 
 export type ResolvedLook = {
-  preset: LookPreset;
   accent: string | null;
   corners: LookCorners;
   fontInterface: FontInterface;
@@ -247,18 +204,15 @@ export type ResolvedLook = {
   fontNumbers: FontNumbers;
 };
 
-const validPreset = (p: unknown): p is LookPreset => typeof p === "string" && p in presets;
 const pick = <T extends { id: string }>(list: T[], id: unknown): T | undefined =>
   list.find((f) => f.id === id);
 
-/** What a saved look means: anything missing or unknown falls back to the preset. */
+/** What a saved look means: anything missing or unknown falls back to the defaults. */
 export function resolveLook(look: Look | undefined): ResolvedLook {
-  const preset = validPreset(look?.preset) ? look.preset : defaultPreset;
-  const p = presets[preset];
+  const p = defaults;
   const pickId = <T extends { id: string }>(list: T[], id: unknown, fallback: string) =>
     (pick(list, id) ?? pick(list, fallback) ?? list[0])?.id ?? fallback;
   return {
-    preset,
     accent: look?.accent && parseHex(look.accent) ? look.accent.toLowerCase() : null,
     corners: look?.corners && look.corners in cornerScales ? look.corners : p.corners,
     fontInterface: pickId(interfaceFonts, look?.fontInterface, p.fontInterface) as FontInterface,
@@ -268,25 +222,22 @@ export function resolveLook(look: Look | undefined): ResolvedLook {
 }
 
 /** The CSS variables an accent colour sets on <html> for one mode. */
-export function accentVars(accent: string, preset: LookPreset, mode: Mode): Record<string, string> {
-  const p = presets[preset];
-  const s = p.surfaces[mode];
+export function accentVars(accent: string, mode: Mode): Record<string, string> {
+  const s = defaults.surfaces[mode];
   const surfaces = [s.bg, s.panel, s.panel2];
   // The colour itself (a progress line, a selection edge, a button fill)
   // must be visible, and its ink readable.
-  const mark = fitMark(accent, surfaces, p.gradient ? [s.accent2] : [], s.inkDark);
+  const mark = fitMark(accent, surfaces, [], s.inkDark);
   // Text in the accent (links, the active item) must be readable: 4.5:1.
   const text = nudge(mark, surfaces, mode, 4.5);
-  const ink = inkOn(p.gradient ? [mark, s.accent2] : [mark], s.inkDark);
+  const ink = inkOn([mark], s.inkDark);
   const rgb = parseHex(mark) ?? BLACK;
   const alpha = (a: number) => `rgba(${rgb.join(", ")}, ${a})`;
   return {
     "--accent": mark,
     "--accent-text": text,
     "--ink": ink,
-    "--grad": p.gradient
-      ? `linear-gradient(90deg, ${mark} 0%, ${s.accent2} 100%)`
-      : `linear-gradient(90deg, ${mark}, ${mark})`,
+    "--grad": `linear-gradient(90deg, ${mark}, ${mark})`,
     "--sel": alpha(mode === "light" ? 0.1 : 0.15),
     "--sel-line": mark,
     "--focus-ring": alpha(0.25),
@@ -309,7 +260,7 @@ export function lookVars(look: Look | undefined, mode: Mode): Record<string, str
     "--r-md": `${md}px`,
     "--r-lg": `${lg}px`,
     "--r-xl": `${xl}px`,
-    ...(r.accent ? accentVars(r.accent, r.preset, mode) : {}),
+    ...(r.accent ? accentVars(r.accent, mode) : {}),
   };
 }
 

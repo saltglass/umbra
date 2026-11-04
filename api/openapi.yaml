@@ -1409,9 +1409,8 @@ components:
       type: object
       description: |
         How the interface looks (Settings → Appearance). Every field is
-        optional; what's left out comes from the preset (`paper`).
+        optional; what's left out is Umbra's default.
       properties:
-        preset: { $ref: "#/components/schemas/LookPreset" }
         accent:
           type: string
           pattern: "^#[0-9a-fA-F]{6}$"
@@ -1423,9 +1422,6 @@ components:
         fontHeadings: { $ref: "#/components/schemas/FontHeadings" }
         fontNumbers: { $ref: "#/components/schemas/FontNumbers" }
 
-    LookPreset:
-      type: string
-      enum: [paper, classic]
     LookCorners:
       type: string
       enum: [sharp, soft, round]

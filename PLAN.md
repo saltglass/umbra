@@ -120,8 +120,8 @@ the README says, emails arrive, the watch folder adds a torrent, and a
 backup restores. Then Umbra is deployed locally for testing.
 
 ### M7 · A look of its own (medium) — done 2026-11-03
-See docs/m7-plan.md. The Paper look (the default) beside Classic, each
-person's accent, three fonts and corners in Settings → Appearance; new
+See docs/m7-plan.md. The Paper look (Classic, a second look, was removed
+in 0.2.0), each person's accent, three fonts and corners in Settings → Appearance; new
 installs start light. Fonts bundled; every palette's contrast tested.
 
 ### M8 · Creating torrents (medium–large) — tabled 2026-11-03
