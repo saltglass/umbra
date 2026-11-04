@@ -2,7 +2,7 @@
 
 What changed in each version of Umbra, newest first.
 
-## 0.2.0 (not released yet)
+## 0.2.0 (2026-11-04)
 
 - **One look.** The Classic look (near-black violet with a violet-to-cyan
   gradient) is gone, and so is the choice of look in Settings →
