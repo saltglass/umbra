@@ -1,0 +1,82 @@
+# CI on a self-hosted Forgejo runner, for development before a release (the
+# public repository's CI is .github/workflows/ci.yml; Forgejo uses this file
+# instead of that one). The same checks: lint, generated code up to date, all
+# tests with the race detector, a full build.
+#
+# It wants a runner labelled "umbra-ci" on an Intel/AMD machine, ideally a
+# small VM like the ones Umbra runs on (no AVX2): the Mac Umbra is developed
+# on is ARM, and some bugs only show on Intel/AMD (CLAUDE.md, "ARM passing
+# proves nothing for Intel"). Jobs need no docker socket.
+#
+# Every push to `next`, or by hand (Actions → CI → Run workflow).
+
+on:
+  push:
+    branches: [next]
+  workflow_dispatch:
+
+env:
+  GOLANGCI_LINT_VERSION: v2.14.0
+  JUST_VERSION: 1.58.0
+
+jobs:
+  check:
+    runs-on: umbra-ci
+    # A cache kept on the runner between runs (the runner must allow the
+    # volume); deleting it is always safe, the next run refills it.
+    container:
+      image: ghcr.io/catthehacker/ubuntu:act-24.04
+      volumes:
+        - /var/cache/forgejo-runner/umbra:/cache
+    env:
+      GOMODCACHE: /cache/go/mod
+      GOCACHE: /cache/go/build
+      GOLANGCI_LINT_CACHE: /cache/golangci-lint
+      npm_config_cache: /cache/npm
+      # setup-go and setup-node keep downloaded toolchains here.
+      RUNNER_TOOL_CACHE: /cache/toolcache
+    steps:
+      - uses: actions/checkout@v4
+
+      # The actions' own caching needs the runner's cache server; the
+      # mounted /cache above does the job instead.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install just and golangci-lint (kept in /cache/bin)
+        run: |
+          mkdir -p /cache/bin
+          export PATH="/cache/bin:$PATH"
+          if [ "$(just --version 2>/dev/null)" != "just ${JUST_VERSION}" ]; then
+            curl -sSfL "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+              | tar -xz -C /cache/bin just
+          fi
+          if ! golangci-lint --version 2>/dev/null | grep -q "version ${GOLANGCI_LINT_VERSION#v} "; then
+            curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
+              | sh -s -- -b /cache/bin "${GOLANGCI_LINT_VERSION}"
+          fi
+          echo /cache/bin >> "$GITHUB_PATH"
+
+      - name: CPU
+        run: grep -m1 "model name" /proc/cpuinfo; grep -q avx2 /proc/cpuinfo && echo "AVX2" || echo "no AVX2"
+
+      - name: Lint
+        run: just lint
+
+      - name: Generated code is up to date
+        run: |
+          just gen
+          git diff --exit-code -- internal/api/gen web/src/api \
+            || (echo "Run 'just gen' and commit the result." && exit 1)
+
+      - name: Tests
+        run: just test
+
+      - name: Build
+        run: just build
