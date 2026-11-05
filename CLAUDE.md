@@ -287,7 +287,9 @@ come across with the engine and must keep passing.
 - **ARM passing proves nothing for Intel.** The Mac and Colima are ARM,
   and Go under amd64 emulation there crashes in crypto code, so its
   results can't be trusted. GitHub Actions (`.github/workflows/ci.yml`)
-  runs the whole suite on Intel/AMD on every push.
+  runs the whole suite on Intel/AMD on every push, and
+  `.forgejo/workflows/ci.yml` does the same before a release on a
+  self-hosted Forgejo runner labelled `umbra-ci`.
 
 ### VPN
 
