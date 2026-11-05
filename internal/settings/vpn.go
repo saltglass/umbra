@@ -165,7 +165,10 @@ type storedProfile struct {
 type storedVPN struct {
 	VPN
 	Profiles []storedProfile `json:"profiles,omitempty"`
-	// Before M9: the one config, and its port.
+	// The form before M9: one config and its port. Read once to upgrade,
+	// and still written, as the VPN in use, so a downgrade to 0.2.0 or
+	// earlier finds its VPN. Without it, an older Umbra would see "no VPN"
+	// and run every torrent on the computer's own connection.
 	ConfigSealed  string `json:"configSealed,omitempty"`
 	ForwardedPort int    `json:"forwardedPort,omitempty"`
 }
@@ -437,8 +440,8 @@ func (s *Service) saveVPN(ctx context.Context, change func(*VPN) error) error {
 }
 
 // sealVPN is the stored form: each config sealed (or its undecryptable
-// copy kept), and the undecryptable copies of removed ones forgotten. The
-// caller holds s.mu.
+// copy kept), the one in use also in the old form, and the undecryptable
+// copies of removed ones forgotten. The caller holds s.mu.
 func (s *Service) sealVPN(v VPN) (storedVPN, error) {
 	st := storedVPN{VPN: v}
 	keep := map[string]bool{}
@@ -450,6 +453,9 @@ func (s *Service) sealVPN(v VPN) (storedVPN, error) {
 			return st, err
 		}
 		st.Profiles = append(st.Profiles, storedProfile{VPNProfile: p, ConfigSealed: sealed})
+		if p.ID == v.Active {
+			st.ConfigSealed, st.ForwardedPort = sealed, p.ForwardedPort
+		}
 	}
 	for field := range s.sealedKeep {
 		if strings.HasPrefix(field, "vpn.config.") && !keep[field] {

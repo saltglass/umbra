@@ -297,3 +297,54 @@ func TestTheOldVPNConfigIsUpgraded(t *testing.T) {
 		t.Error("the old config was lost while the key was wrong")
 	}
 }
+
+// An older Umbra (0.2.0 and before) reads only the one config and its port.
+// The VPN in use is always stored that way too, so going back to an older
+// version keeps torrents behind the VPN; with none saved it finds none, and
+// the hold.
+func TestAnOlderUmbraStillFindsTheVPNInUse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "umbra.db")
+	s, db := open(t, path, key)
+	defer db.Close()
+	ctx := context.Background()
+	// What 0.2.0 reads from the "vpn" row, field for field.
+	type old struct {
+		Held          bool   `json:"held"`
+		ForwardedPort int    `json:"forwardedPort"`
+		ConfigSealed  string `json:"configSealed"`
+	}
+	read := func() (o old, config string) {
+		t.Helper()
+		var raw string
+		if err := db.DB.NewRaw("SELECT value FROM settings WHERE key = 'vpn'").Scan(ctx, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(raw), &o); err != nil {
+			t.Fatal(err)
+		}
+		if o.ConfigSealed != "" {
+			var err error
+			if config, err = s.box.Open(o.ConfigSealed); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return o, config
+	}
+
+	a := mustAdd(t, s, "A", wgConfig, 41234)
+	b := mustAdd(t, s, "B", wgConfig2, 52000)
+	if o, conf := read(); conf != wgConfig || o.ForwardedPort != 41234 || o.Held {
+		t.Errorf("with A in use, an older Umbra reads %+v, config A: %v", o, conf == wgConfig)
+	}
+	if err := s.UseVPN(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if o, conf := read(); conf != wgConfig2 || o.ForwardedPort != 52000 {
+		t.Errorf("with B in use, an older Umbra reads port %d, config B: %v", o.ForwardedPort, conf == wgConfig2)
+	}
+	_ = s.RemoveVPN(ctx, a.ID)
+	_ = s.RemoveVPN(ctx, b.ID)
+	if o, conf := read(); conf != "" || !o.Held {
+		t.Errorf("with none saved, an older Umbra reads %+v (want no config, held)", o)
+	}
+}

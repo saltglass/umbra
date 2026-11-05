@@ -15,6 +15,9 @@ What changed in each version of Umbra, newest first.
   `PUT /api/v1/vpn/port-forwarding` are replaced by `/api/v1/vpn/configs`
   (add, edit, remove, use), `/api/v1/vpn/order` and
   `/api/v1/vpn/failover`. The qBittorrent API is unchanged.
+- **Going back to 0.2.0** keeps the VPN in use, with its port. The other
+  saved VPNs come back on upgrading again, unless you change Settings →
+  VPN while on 0.2.0.
 
 ## 0.2.0 (2026-11-04)
 
