@@ -127,6 +127,12 @@ installs start light. Fonts bundled; every palette's contrast tested.
 ### M8 · Creating torrents (medium–large) — tabled 2026-11-03
 Planned in docs/m8-plan.md, with recommendations; not started.
 
+### M9 · Saved VPNs, and switching when one is down (medium) — started 2026-11-05
+See docs/m9-plan.md. Several WireGuard configs saved, each with its own
+forwarded port; switch between them by hand, or (opt-in) when the one in
+use has been down for a set time, going round the list. Never outside the
+VPN.
+
 ### Later (designed for, not built)
 RSS auto-download rules, sequential download, multiple
 users with roles, BitTorrent v2 hybrid torrents in the UI, asking the VPN
