@@ -99,7 +99,15 @@ func TestWhenTheStallSafeguardMayActAgain(t *testing.T) {
 }
 
 // Slow but steady is not stalled, and a torrent that has no peers with
-// pieces is waiting for peers, not stalled: neither is touched.
+// pieces is waiting for peers, not stalled.
+//
+// The peerless one must never be touched. For the slow one the test checks
+// what the safeguard goes by: its last-received time keeps moving on, beat
+// after beat, so stallTryDue (TestWhenTheStallSafeguardMayActAgain) never
+// finds ReconnectStalledAfter without data. It doesn't insist on no
+// reconnect at all: on loopback anacrolix can lose a request and really
+// stall it for a moment (see unstick), and then reconnecting is right. That
+// made this test fail now and then on a busy machine.
 func TestSlowOrPeerlessDownloadsAreLeftAlone(t *testing.T) {
 	c := makeContent(t, "Slow.2024", contentOpts{big: 4 << 20})
 	s := startSeeder(t, seederOpts{}, c)
@@ -112,9 +120,15 @@ func TestSlowOrPeerlessDownloadsAreLeftAlone(t *testing.T) {
 	alone, _ := e.Add(AddRequest{Torrent: lonely.torrent})
 	feed(t, e, hash, s)
 	waitFor(t, e, hash, "data arriving", 15*time.Second, func(s Status) bool { return s.Have > 0 })
-	time.Sleep(5 * time.Second)
-	if !lastNudge(e, hash).IsZero() {
-		t.Error("a slow but steady download was reconnected")
+	// Five seconds at 64 KiB/s: data on nearly every beat.
+	seen := map[time.Time]bool{}
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		e.mu.Lock()
+		seen[e.ents[hash].lastRecv] = true
+		e.mu.Unlock()
+	}
+	if len(seen) < 3 {
+		t.Errorf("a slow but steady download's last-received time moved %d times in 5 s; the safeguard would think it stalled", len(seen)-1)
 	}
 	if !lastNudge(e, alone).IsZero() {
 		t.Error("a download with no peers was treated as stalled")

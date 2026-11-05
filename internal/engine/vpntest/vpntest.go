@@ -126,7 +126,7 @@ type Server struct {
 	dnsLog  []string
 	// reserve holds the server's port while its device doesn't, so another
 	// test process can't take it in between (see holdPort).
-	reserve net.PacketConn
+	reserve io.Closer
 }
 
 // FreeUDPPort finds a UDP port on 127.0.0.1 nobody is using.
@@ -140,13 +140,41 @@ func FreeUDPPort(t testing.TB) int {
 	return pc.LocalAddr().(*net.UDPAddr).Port
 }
 
-// holdPort binds a UDP socket the way WireGuard's will (every address, IPv4
-// and IPv6) on port, or on a free one for 0. Held until the device takes the
-// port, it keeps other test processes (whose own WireGuard sockets take
-// random ports) from taking it first: with several test packages running at
-// once, a port checked free on 127.0.0.1 alone was sometimes taken on IPv6.
-func holdPort(port int) (net.PacketConn, error) {
-	return (&net.ListenConfig{}).ListenPacket(context.Background(), "udp", fmt.Sprintf(":%d", port))
+// holdPort binds UDP sockets exactly the way WireGuard's will: one IPv4 and
+// one IPv6, every address, on port, or on a port free for both for 0. Held
+// until the device takes the port, they keep other test processes (whose
+// own WireGuard sockets take random ports) from taking it first.
+//
+// It must be two sockets, like WireGuard's. A single dual-stack socket
+// ("udp") was given ports that some other process already held on IPv4
+// alone (macOS allows the two side by side), so the device then failed with
+// "address already in use" on that port for as long as it tried.
+func holdPort(port int) (io.Closer, int, error) {
+	lc := &net.ListenConfig{}
+	for range 20 {
+		v4, err := lc.ListenPacket(context.Background(), "udp4", fmt.Sprintf(":%d", port))
+		if err != nil {
+			return nil, 0, err
+		}
+		p := v4.LocalAddr().(*net.UDPAddr).Port
+		v6, err := lc.ListenPacket(context.Background(), "udp6", fmt.Sprintf(":%d", p))
+		if err == nil {
+			return heldPort{v4, v6}, p, nil
+		}
+		_ = v4.Close()
+		if port != 0 {
+			return nil, 0, err
+		}
+		// A free IPv4 port that is taken on IPv6: try another.
+	}
+	return nil, 0, errors.New("no UDP port free on both IPv4 and IPv6")
+}
+
+// heldPort is holdPort's two sockets.
+type heldPort [2]net.PacketConn
+
+func (h heldPort) Close() error {
+	return errors.Join(h[0].Close(), h[1].Close())
 }
 
 // New makes a server for this client (its public key is all the server needs).
@@ -154,11 +182,11 @@ func holdPort(port int) (net.PacketConn, error) {
 // server starts. The server is stopped when the test ends. Call Start.
 func New(t testing.TB, client Keys, setup func(*Server)) *Server {
 	t.Helper()
-	reserve, err := holdPort(0)
+	reserve, port, err := holdPort(0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{t: t, keys: NewKeys(t), clientPub: client.Pub, port: reserve.LocalAddr().(*net.UDPAddr).Port, setup: setup, reserve: reserve}
+	s := &Server{t: t, keys: NewKeys(t), clientPub: client.Pub, port: port, setup: setup, reserve: reserve}
 	t.Cleanup(func() {
 		s.Stop()
 		s.mu.Lock()
@@ -231,7 +259,7 @@ func (s *Server) Stop() {
 		// Keep the port until the next Start (a server that comes back must
 		// come back on it: the client's config names it).
 		for i := 0; i < 20; i++ {
-			if r, err := holdPort(s.port); err == nil {
+			if r, _, err := holdPort(s.port); err == nil {
 				s.mu.Lock()
 				s.reserve = r
 				s.mu.Unlock()
