@@ -14,7 +14,9 @@ replacement for qBittorrent.
   forwarded port, done 2026-10-31 (docs/m5-plan.md). M6, rounding out
   for the first release, done 2026-11-01 (docs/m6-plan.md). Deployed
   for real use 2026-11-03. **M7, a look of its own** (the Paper look,
-  themable with fonts), done 2026-11-03 (docs/m7-plan.md). `PLAN.md` is the plan.
+  themable with fonts), done 2026-11-03 (docs/m7-plan.md). **M9, saved
+  VPNs and switching when one is down**, done 2026-11-05
+  (docs/m9-plan.md). `PLAN.md` is the plan.
 - Dan's own instance (deployment, hosts, history of decisions) goes in the
   git-ignored `CLAUDE.local.md`. Nothing private goes in this file.
 
