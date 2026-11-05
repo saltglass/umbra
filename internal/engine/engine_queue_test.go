@@ -194,27 +194,39 @@ func TestMaxActiveSeedsStopsTheRestUploading(t *testing.T) {
 }
 
 func TestDownloadSpeedLimit(t *testing.T) {
-	c := makeContent(t, "Slow.Down.2020", contentOpts{big: 3 << 20})
+	// The limit is far below what even a slow machine downloads on loopback
+	// with the race detector (a 2-vCPU VM manages about 500 KB/s), so the
+	// timings below tell limited from unlimited anywhere.
+	const limitKBs = 100
+	c := makeContent(t, "Slow.Down.2020", contentOpts{big: 1 << 20})
 	s := startSeeder(t, seederOpts{}, c)
-	e, _ := openEngine(t, &loopbackNet{}, engineOpts{cfg: func(c *Config) { c.DownloadLimitKBs = 500 }})
+	e, _ := openEngine(t, &loopbackNet{}, engineOpts{cfg: func(c *Config) { c.DownloadLimitKBs = limitKBs }})
 	hash, _ := e.Add(AddRequest{Torrent: c.torrent, Category: cat})
 	start := time.Now()
 	feed(t, e, hash, s)
 	waitFor(t, e, hash, "half of it", 30*time.Second, func(s Status) bool { return s.Have > c.totalLen/2 })
-	// 3 MB at 500 KB/s takes about six seconds; half of it, about three, less
-	// the burst a limiter allows. Without a limit this is over in well under
-	// a second, so this tells the limit works without being fussy about it.
-	if took := time.Since(start); took < 1500*time.Millisecond {
-		t.Errorf("half the torrent arrived in %v despite a 500 KB/s limit", took)
+	// Half of 1 MB at 100 KB/s takes about five seconds, less the burst a
+	// limiter allows; unlimited it is about a second at worst.
+	if took := time.Since(start); took < 2500*time.Millisecond {
+		t.Errorf("half the torrent arrived in %v despite a %d KB/s limit", took, limitKBs)
 	}
-	// Taking the limit off applies at once, without restarting anything.
+	// Taking the limit off applies at once, without restarting anything:
+	// the torrent's own limiter is unlimited straight away...
 	cfg := e.Config()
 	cfg.DownloadLimitKBs = 0
 	e.Configure(cfg)
+	e.mu.Lock()
+	lim := e.ents[hash].share.down.Limit()
+	e.mu.Unlock()
+	if lim != unlimited {
+		t.Errorf("right after lifting the limit, the torrent's limit is %v bytes/s", float64(lim))
+	}
+	// ...and the rest arrives in well under the five seconds it would take
+	// at the limit.
 	rest := time.Now()
 	waitFor(t, e, hash, "the rest", 20*time.Second, func(s Status) bool { return s.Progress >= 1 })
-	if took := time.Since(rest); took > 3*time.Second {
-		t.Errorf("the rest took %v after the limit was lifted", took)
+	if took := time.Since(rest); took > 2500*time.Millisecond {
+		t.Errorf("the rest took %v after the limit was lifted (about 5s at the limit)", took)
 	}
 	if !isRunning(e, hash) {
 		t.Error("lifting the limit restarted the torrent")
