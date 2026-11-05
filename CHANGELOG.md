@@ -2,7 +2,7 @@
 
 What changed in each version of Umbra, newest first.
 
-## Unreleased
+## 0.3.0 (2026-11-05)
 
 - **Saved VPNs.** Settings → VPN keeps several WireGuard files, each
   with its own name and forwarded port; "Use this one" switches between
