@@ -372,6 +372,8 @@ func (e *Engine) startRunning(en *entry, now time.Time) {
 	en.prevDown, en.prevUp, en.liveDown, en.liveUp = 0, 0, 0, 0
 	en.downRate, en.upRate = 0, 0
 	en.lastRecv, en.lastSent = time.Time{}, time.Time{}
+	// New connections: the stall safeguard starts over (stall.go).
+	en.lastNudge, en.stallRetries = time.Time{}, 0
 	if en.rec.Private {
 		e.priv.set(en.rec.Hash, true)
 	}

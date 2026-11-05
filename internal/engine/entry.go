@@ -69,8 +69,10 @@ type entry struct {
 	// peerRates measures each connection's speeds for the Peers tab.
 	peerRates *peerMeter
 	nextDHT   time.Time
-	// lastNudge is when its connections were last made anew (stall.go).
-	lastNudge time.Time
+	// lastNudge is when its connections were last made anew (stall.go), and
+	// stallRetries how many times in a row since then nothing arrived.
+	lastNudge    time.Time
+	stallRetries int
 	// space says why it waits for disk space, while it does (space.go).
 	space *SpaceWait
 	// share is its own speed limiters, made when it first runs (share.go).

@@ -50,6 +50,54 @@ func TestStalledDownloadIsReconnected(t *testing.T) {
 	sameFiles(t, cfg.Folder, c)
 }
 
+// When the safeguard may act again (Dan, 2026-11-05): a reconnect that
+// brought nothing is tried again after a minute, then only every 5
+// minutes; one that brought data makes the next stall a new one, acted on
+// as soon as it is a stall. (TestStalledDownloadIsReconnected does the
+// second end to end: a silent peer, then a working one.)
+func TestWhenTheStallSafeguardMayActAgain(t *testing.T) {
+	const after = 2 * time.Minute
+	t0 := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
+	en := &entry{started: t0}
+	at := func(d time.Duration) time.Time { return t0.Add(d) }
+	// try is the heartbeat looking at d: true if it reconnects.
+	try := func(d time.Duration) bool {
+		if !stallTryDue(en, at(d), after) {
+			return false
+		}
+		noteStallTry(en, at(d))
+		return true
+	}
+	steps := []struct {
+		d    time.Duration
+		recv bool // data arrives at d (before the look)
+		want bool
+		why  string
+	}{
+		{time.Minute, false, false, "nothing for a minute isn't a stall yet"},
+		{2 * time.Minute, false, true, "nothing for 2 minutes: the first reconnect"},
+		{2*time.Minute + 59*time.Second, false, false, "under a minute after a reconnect that brought nothing"},
+		{3 * time.Minute, false, true, "a minute after it: one quick retry"},
+		{7*time.Minute + 59*time.Second, false, false, "under 5 minutes after the retry"},
+		{8 * time.Minute, false, true, "5 minutes after the retry"},
+		{12 * time.Minute, false, false, "still spaced out"},
+		{13 * time.Minute, false, true, "every 5 minutes while nothing comes"},
+		// Data arrives: that reconnect helped.
+		{13*time.Minute + 30*time.Second, true, false, "data arriving isn't a stall"},
+		{15*time.Minute + 29*time.Second, false, false, "under 2 minutes since the data"},
+		{15*time.Minute + 30*time.Second, false, true, "a new stall, acted on at once (not 5 minutes after the last)"},
+		{16*time.Minute + 30*time.Second, false, true, "and its own quick retry"},
+	}
+	for _, s := range steps {
+		if s.recv {
+			en.lastRecv = at(s.d)
+		}
+		if got := try(s.d); got != s.want {
+			t.Fatalf("+%s, %s: reconnected %v, want %v (retries %d)", s.d, s.why, got, s.want, en.stallRetries)
+		}
+	}
+}
+
 // Slow but steady is not stalled, and a torrent that has no peers with
 // pieces is waiting for peers, not stalled: neither is touched.
 func TestSlowOrPeerlessDownloadsAreLeftAlone(t *testing.T) {

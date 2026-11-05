@@ -270,7 +270,10 @@ come across with the engine and must keep passing.
   2026-10-28). anacrolix now and then loses a request and a connection
   stays open with nothing arriving. A running download with peers that
   have pieces and nothing received for 2 minutes gets its connections
-  closed (anacrolix redials), at most every 5 minutes per torrent. Tests
+  closed (anacrolix redials). If that brought nothing, it tries once more
+  a minute later, then every 5 minutes; if data came, the next stall is
+  a new one, handled at once (Dan, 2026-11-05; Intel CI found a download
+  left stuck for minutes after a second lost request). Tests
   on loopback must guard with `unstick` for the same reason.
 - **Tracker failure messages** (for "unregistered" etc.) come from
   anacrolix's "announced" log line, pinned by `TestTrackerMessages`. An
