@@ -217,6 +217,51 @@ func TestTheVPNIsEmailedAfterFiveMinutesDownAndWhenBack(t *testing.T) {
 	wc.wantNone("held")
 }
 
+// A switch to another saved VPN (M9) is told once, under the VPN setting;
+// one made before Umbra started isn't.
+func TestAVPNSwitchIsEmailedOnce(t *testing.T) {
+	const conf = "[Interface]\nPrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\nAddress = 10.2.0.2/32\n\n" +
+		"[Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\nEndpoint = 203.0.113.1:51820\nAllowedIPs = 0.0.0.0/0\n"
+	ctx := context.Background()
+	setUp := func(wa *watching) (a, b settings.VPNProfile) {
+		st := wa.w.settings
+		a, _ = st.AddVPN(ctx, "Amsterdam", conf, 0)
+		b, _ = st.AddVPN(ctx, "Zurich", conf, 0)
+		return a, b
+	}
+
+	wa := newWatching(t, nil)
+	a, b := setUp(wa)
+	wa.look(0)
+	if _, moved, err := wa.w.settings.SwitchVPN(ctx, a.ID, b.ID, 5*time.Minute, wa.now); !moved || err != nil {
+		t.Fatal(moved, err)
+	}
+	wa.look(5 * time.Second)
+	wa.wantOne("Umbra: switched VPN", "Amsterdam was down for 5 minutes", "now go through Zurich")
+	wa.look(5 * time.Second)
+	wa.wantNone("the same switch")
+	// Chosen by hand: not told.
+	_ = wa.w.settings.UseVPN(ctx, a.ID)
+	wa.look(5 * time.Second)
+	wa.wantNone("chosen by hand")
+
+	// Made before Umbra started: not told.
+	wb := newWatching(t, nil)
+	a, b = setUp(wb)
+	_, _, _ = wb.w.settings.SwitchVPN(ctx, a.ID, b.ID, 5*time.Minute, wb.now)
+	wb.look(0)
+	wb.look(5 * time.Second)
+	wb.wantNone("a switch from before the start")
+
+	// The VPN emails turned off: not told.
+	wc := newWatching(t, func(n *settings.Notifications) { n.OnVPN = false })
+	a, b = setUp(wc)
+	wc.look(0)
+	_, _, _ = wc.w.settings.SwitchVPN(ctx, a.ID, b.ID, 5*time.Minute, wc.now)
+	wc.look(5 * time.Second)
+	wc.wantNone("VPN emails off")
+}
+
 func TestEveryTorrentStoppedByAProblemIsEmailed(t *testing.T) {
 	wa := newWatching(t, nil)
 	wa.look(0)

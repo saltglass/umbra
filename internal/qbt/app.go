@@ -87,7 +87,7 @@ func (h *handlers) preferences(w http.ResponseWriter, _ *http.Request) {
 	// Behind a VPN, peers reach the port it forwards (0: none).
 	p["listen_port"] = c.ListenPort
 	if v := h.Settings.VPN(); v.HasVPN() {
-		p["listen_port"] = v.ForwardedPort
+		p["listen_port"] = v.ForwardedPort()
 	}
 	p["dht"], p["pex"] = c.DHT, c.PEX
 	p["lsd"], p["upnp"], p["web_ui_upnp"] = false, false, false

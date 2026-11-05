@@ -61,10 +61,15 @@ func (s *Service) Run(ctx context.Context) {
 	}()
 	var lastScheduled *bool
 	s.followSchedule(&lastScheduled)
+	failover := time.NewTicker(failoverEvery)
+	defer failover.Stop()
+	var watch failoverWatch
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-failover.C:
+			s.checkFailover(ctx, &watch)
 		case <-changed:
 			s.Apply(WantedFrom(s.settings))
 		case <-tick.C:

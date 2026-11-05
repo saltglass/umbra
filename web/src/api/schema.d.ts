@@ -416,7 +416,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/vpn/config": {
+    "/vpn/configs": {
         parameters: {
             query?: never;
             header?: never;
@@ -424,25 +424,90 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        put?: never;
         /**
-         * Upload a WireGuard config, replacing any other
-         * @description The file from the VPN provider. Its private key is stored encrypted
-         *     and never shown again. Starts the engine behind the VPN.
+         * Save a WireGuard config
+         * @description The file from the VPN provider, with a name (its server's when
+         *     none is given) and the port the provider forwards to it. Its
+         *     private key is stored encrypted and never shown again. The first
+         *     VPN saved is put in use straight away (releasing a hold); later
+         *     ones wait, so adding one never interrupts the VPN in use. At most
+         *     20.
          */
-        put: operations["putVpnConfig"];
-        post?: never;
-        /**
-         * Remove the VPN
-         * @description Torrents are held (nothing runs) until "Start without VPN", so
-         *     removing the VPN never quietly shows peers the real address.
-         */
-        delete: operations["deleteVpnConfig"];
+        post: operations["addVpn"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/vpn/port-forwarding": {
+    "/vpn/configs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a saved VPN
+         * @description Removing the VPN in use puts the next saved one in use. Removing
+         *     the last one holds every torrent (nothing runs) until "Start
+         *     without VPN", so it never quietly shows peers the real address.
+         */
+        delete: operations["removeVpn"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a saved VPN, set its forwarded port or replace its file
+         * @description Fields left out stay as they are. The forwarded port is one set up
+         *     on the VPN provider's website (AirVPN: Client Area → Ports); 0 is
+         *     none. On the VPN in use, a new file or port restarts the engine (a
+         *     few seconds' pause for every torrent).
+         */
+        patch: operations["editVpn"];
+        trace?: never;
+    };
+    "/vpn/configs/{id}/use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put a saved VPN in use
+         * @description Restarts the engine behind it (a few seconds' pause for every torrent).
+         */
+        post: operations["useVpn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vpn/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the order switching tries the saved VPNs in */
+        put: operations["orderVpns"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vpn/failover": {
         parameters: {
             query?: never;
             header?: never;
@@ -451,14 +516,13 @@ export interface paths {
         };
         get?: never;
         /**
-         * Set the port the VPN provider forwards
-         * @description A port set up on the VPN provider's website (AirVPN: Client Area →
-         *     Ports), which it forwards through the tunnel to Umbra; 0 turns it
-         *     off. Behind the VPN the engine then listens on it, inside the
-         *     tunnel only. Changing it restarts the engine (a few seconds' pause
-         *     for every torrent).
+         * Switch to the next saved VPN when the one in use is down
+         * @description When the VPN in use has been down (stopped by the kill switch) for
+         *     `minutes`, Umbra puts the next saved one in use, going round the
+         *     list. It only ever picks another saved VPN, and never switches back
+         *     by itself.
          */
-        put: operations["putVpnPortForwarding"];
+        put: operations["putVpnFailover"];
         post?: never;
         delete?: never;
         options?: never;
@@ -476,7 +540,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Release the hold left by removing the VPN
+         * Release the hold left by removing the last VPN
          * @description Peers will see the computer's real address.
          */
         post: operations["startWithoutVpn"];
@@ -1322,10 +1386,11 @@ export interface components {
             state: components["schemas"]["VpnState"];
             /** @description Why it is down or held, in plain words. */
             message?: string;
+            /** @description A VPN is saved. */
             configured: boolean;
-            /** @description Why the stored config can't be used. */
+            /** @description Why the VPN in use can't be used. */
             problem?: string;
-            /** @description The config's public key (never the private one). */
+            /** @description The public key of the VPN in use (never the private one). */
             publicKey?: string;
             endpoint?: string;
             tunnelAddresses?: string[];
@@ -1340,8 +1405,42 @@ export interface components {
             since?: string;
             /** Format: date-time */
             checkedAt?: string;
-            /** @description The port the VPN provider forwards (Settings → VPN); absent when none. */
+            /** @description The port the VPN provider forwards to the VPN in use; absent when none. */
             forwardedPort?: number;
+            /** @description The saved VPNs, in the order switching tries them. */
+            saved: components["schemas"]["VpnProfile"][];
+            failover: components["schemas"]["VpnFailover"];
+            lastSwitch?: components["schemas"]["VpnSwitch"];
+        };
+        /** @description A saved VPN. Its config (and private key) is never sent. */
+        VpnProfile: {
+            id: string;
+            name: string;
+            inUse: boolean;
+            endpoint?: string;
+            publicKey?: string;
+            tunnelAddresses?: string[];
+            /** @description The port the VPN provider forwards to it; absent when none. */
+            forwardedPort?: number;
+            /** @description Why its config can't be used (unreadable after the secret key changed). */
+            problem?: string;
+        };
+        /** @description Switching to the next saved VPN when the one in use is down (off by default). */
+        VpnFailover: {
+            enabled: boolean;
+            /** @description How long the VPN in use is down before switching. */
+            minutes: number;
+        };
+        /** @description The last time switching (not the person) put another VPN in use. Names as they were then. */
+        VpnSwitch: {
+            fromId: string;
+            fromName: string;
+            toId: string;
+            toName: string;
+            /** Format: date-time */
+            at: string;
+            /** @description How long the one left had been down. */
+            minutes: number;
         };
         SystemStatus: {
             version: string;
@@ -1723,6 +1822,15 @@ export interface components {
         };
     };
     responses: {
+        /** @description No saved VPN has that id (removed meanwhile?). */
+        VpnNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description Umbra has no torrent with that hash (removed meanwhile?). */
         TorrentNotFound: {
             headers: {
@@ -1769,6 +1877,8 @@ export interface components {
         LogSearch: string;
         /** @description The torrent's info hash (40 hex characters). */
         Hash: string;
+        /** @description A saved VPN's id (VpnProfile.id). */
+        VpnId: string;
     };
     requestBodies: never;
     headers: never;
@@ -2541,7 +2651,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
-    putVpnConfig: {
+    addVpn: {
         parameters: {
             query?: never;
             header?: never;
@@ -2553,6 +2663,116 @@ export interface operations {
                 "application/json": {
                     /** @description The .conf file's text. */
                     config: string;
+                    name?: string;
+                    forwardedPort?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VpnProfile"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    removeVpn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A saved VPN's id (VpnProfile.id). */
+                id: components["parameters"]["VpnId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["VpnNotFound"];
+        };
+    };
+    editVpn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A saved VPN's id (VpnProfile.id). */
+                id: components["parameters"]["VpnId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    /** @description A new .conf file's text. */
+                    config?: string;
+                    forwardedPort?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["VpnNotFound"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    useVpn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A saved VPN's id (VpnProfile.id). */
+                id: components["parameters"]["VpnId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description In use. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["VpnNotFound"];
+        };
+    };
+    orderVpns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Every saved VPN's id, once each. */
+                    ids: string[];
                 };
             };
         };
@@ -2568,26 +2788,7 @@ export interface operations {
             422: components["responses"]["ValidationError"];
         };
     };
-    deleteVpnConfig: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Removed; torrents are held. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Unauthorized"];
-        };
-    };
-    putVpnPortForwarding: {
+    putVpnFailover: {
         parameters: {
             query?: never;
             header?: never;
@@ -2596,9 +2797,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    port: number;
-                };
+                "application/json": components["schemas"]["VpnFailover"];
             };
         };
         responses: {

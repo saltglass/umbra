@@ -120,8 +120,13 @@ func (w *vpnWorld) host(t *testing.T, data string, nw *testNet) *Host {
 
 func vpnSettings(folder, text string) Wanted {
 	w := wanted(folder)
-	w.VPN = settings.VPN{Config: text}
+	w.VPN = oneVPN(text)
 	return w
+}
+
+// oneVPN is Settings → VPN with one saved VPN, in use.
+func oneVPN(text string) settings.VPN {
+	return settings.VPN{Saved: []settings.VPNProfile{{ID: "test", Name: "Test", Config: text}}, Active: "test"}
 }
 
 func waitHostState(t *testing.T, h *Host, want string, within time.Duration) {
@@ -405,8 +410,10 @@ func TestHostHoldsDownloadsAfterTheVPNIsRemovedUntilToldOtherwise(t *testing.T) 
 // A VPN that is set up but can't be used must never mean "download unprotected".
 func TestHostNeverFallsBackToTheComputersNetwork(t *testing.T) {
 	cases := map[string]settings.VPN{
-		"a config that can't be read": {Unreadable: true},
-		"a config that can't be used": {Config: "[Interface]\nnonsense"},
+		"a config that can't be read": {Saved: []settings.VPNProfile{{ID: "a", Unreadable: true}}, Active: "a"},
+		"a config that can't be used": {Saved: []settings.VPNProfile{{ID: "a", Config: "[Interface]\nnonsense"}}, Active: "a"},
+		// Never stored so, but if it were: still a VPN, still held.
+		"no saved VPN in use": {Saved: []settings.VPNProfile{{ID: "a", Config: "[Interface]\nnonsense"}}, Active: "gone"},
 	}
 	for name, vpn := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -583,14 +590,14 @@ func TestHostListensOnThePortTheVPNForwards(t *testing.T) {
 	}
 
 	cfg := vpnSettings(t.TempDir(), w.config())
-	cfg.VPN.ForwardedPort = 51999
+	cfg.VPN.Saved[0].ForwardedPort = 51999
 	h.Apply(cfg)
 	waitPort(51999)
 	if !reach(51999) {
 		t.Error("a peer on the VPN's side couldn't reach the forwarded port")
 	}
 
-	cfg.VPN.ForwardedPort = 52111
+	cfg.VPN.Saved[0].ForwardedPort = 52111
 	first := mustEngine(t, h)
 	h.Apply(cfg)
 	if mustEngine(t, h) == first {
@@ -601,7 +608,7 @@ func TestHostListensOnThePortTheVPNForwards(t *testing.T) {
 		t.Errorf("after the change: new port reached %v, old port reached %v", reach(52111), reach(51999))
 	}
 
-	cfg.VPN.ForwardedPort = 0
+	cfg.VPN.Saved[0].ForwardedPort = 0
 	h.Apply(cfg)
 	waitPort(0)
 	if reach(52111) {

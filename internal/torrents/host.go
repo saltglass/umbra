@@ -137,9 +137,9 @@ func (h *Host) config(w Wanted, p enginePlan) engine.Config {
 		h.tune(&cfg)
 	}
 	if p.mode == modeVPN {
-		// The tunnel's own address, and the port the provider forwards (or
-		// none), whatever else asked for (tests listen on loopback).
-		cfg.ListenPort, cfg.ListenHost = w.VPN.ForwardedPort, ""
+		// The tunnel's own address, and the port the provider forwards to
+		// the VPN in use (or none), whatever else asked for (tests listen on loopback).
+		cfg.ListenPort, cfg.ListenHost = w.VPN.ForwardedPort(), ""
 	}
 	return cfg
 }

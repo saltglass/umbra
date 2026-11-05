@@ -203,7 +203,10 @@ export function VpnPopover({ trigger }: { trigger: ReactNode }) {
             <Head
               tone="ok"
               title="Connected"
-              extra={vpn.endpoint ? `via ${vpn.endpoint}` : undefined}
+              extra={(() => {
+                const name = vpn.saved.find((p) => p.inUse)?.name ?? vpn.endpoint;
+                return name ? `via ${name}` : undefined;
+              })()}
             />
             <dl className="m-0 grid gap-[9px]">
               <Fact label="Public IP peers see">

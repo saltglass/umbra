@@ -44,6 +44,7 @@ type Watcher struct {
 	torrents map[string]seen
 	vpnDown  time.Time // since when the VPN has been down; zero while it isn't
 	vpnTold  bool
+	switched time.Time // the last automatic VPN switch seen (M9)
 	stopped  time.Time // since when every torrent has been stopped by a problem
 	stopTold bool
 	diskTold bool
@@ -146,6 +147,17 @@ func (w *Watcher) look() {
 				fmt.Sprintf("The VPN is connected again after %s, and torrents are running.", minutes(now.Sub(w.vpnDown))))
 		}
 		w.vpnDown, w.vpnTold = time.Time{}, false
+	}
+
+	// Switching moved to another saved VPN (M9). Told once each; one made
+	// before Umbra started isn't.
+	if sw := w.settings.VPN().LastSwitch; sw != nil && sw.At.After(w.switched) {
+		w.switched = sw.At
+		if !first && n.OnVPN {
+			w.queueEmail("Umbra: switched VPN",
+				fmt.Sprintf("%s was down for %s, so torrents now go through %s.\n\nSettings → VPN shows what's happening, and can switch back.",
+					sw.FromName, minutes(time.Duration(sw.Minutes)*time.Minute), sw.ToName))
+		}
 	}
 
 	// Every torrent stopped by a problem other than the VPN (another program

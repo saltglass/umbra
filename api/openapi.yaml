@@ -559,14 +559,18 @@ paths:
               schema: { $ref: "#/components/schemas/VpnStatus" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
-  /vpn/config:
-    put:
+  /vpn/configs:
+    post:
       tags: [vpn]
-      operationId: putVpnConfig
-      summary: Upload a WireGuard config, replacing any other
+      operationId: addVpn
+      summary: Save a WireGuard config
       description: |
-        The file from the VPN provider. Its private key is stored encrypted
-        and never shown again. Starts the engine behind the VPN.
+        The file from the VPN provider, with a name (its server's when
+        none is given) and the port the provider forwards to it. Its
+        private key is stored encrypted and never shown again. The first
+        VPN saved is put in use straight away (releasing a hold); later
+        ones wait, so adding one never interrupts the VPN in use. At most
+        20.
       requestBody:
         required: true
         content:
@@ -576,43 +580,113 @@ paths:
               required: [config]
               properties:
                 config: { type: string, description: "The .conf file's text." }
+                name: { type: string, maxLength: 60 }
+                forwardedPort: { type: integer, minimum: 0, maximum: 65535 }
       responses:
-        "204":
+        "201":
           description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VpnProfile" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/ValidationError" }
-    delete:
-      tags: [vpn]
-      operationId: deleteVpnConfig
-      summary: Remove the VPN
-      description: |
-        Torrents are held (nothing runs) until "Start without VPN", so
-        removing the VPN never quietly shows peers the real address.
-      responses:
-        "204":
-          description: Removed; torrents are held.
-        "401": { $ref: "#/components/responses/Unauthorized" }
 
-  /vpn/port-forwarding:
-    put:
+  /vpn/configs/{id}:
+    patch:
       tags: [vpn]
-      operationId: putVpnPortForwarding
-      summary: Set the port the VPN provider forwards
+      operationId: editVpn
+      summary: Rename a saved VPN, set its forwarded port or replace its file
       description: |
-        A port set up on the VPN provider's website (AirVPN: Client Area →
-        Ports), which it forwards through the tunnel to Umbra; 0 turns it
-        off. Behind the VPN the engine then listens on it, inside the
-        tunnel only. Changing it restarts the engine (a few seconds' pause
-        for every torrent).
+        Fields left out stay as they are. The forwarded port is one set up
+        on the VPN provider's website (AirVPN: Client Area → Ports); 0 is
+        none. On the VPN in use, a new file or port restarts the engine (a
+        few seconds' pause for every torrent).
+      parameters:
+        - $ref: "#/components/parameters/VpnId"
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [port]
               properties:
-                port: { type: integer, minimum: 0, maximum: 65535 }
+                name: { type: string, maxLength: 60 }
+                config: { type: string, description: "A new .conf file's text." }
+                forwardedPort: { type: integer, minimum: 0, maximum: 65535 }
+      responses:
+        "204":
+          description: Saved.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/VpnNotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      tags: [vpn]
+      operationId: removeVpn
+      summary: Remove a saved VPN
+      description: |
+        Removing the VPN in use puts the next saved one in use. Removing
+        the last one holds every torrent (nothing runs) until "Start
+        without VPN", so it never quietly shows peers the real address.
+      parameters:
+        - $ref: "#/components/parameters/VpnId"
+      responses:
+        "204":
+          description: Removed.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/VpnNotFound" }
+
+  /vpn/configs/{id}/use:
+    post:
+      tags: [vpn]
+      operationId: useVpn
+      summary: Put a saved VPN in use
+      description: Restarts the engine behind it (a few seconds' pause for every torrent).
+      parameters:
+        - $ref: "#/components/parameters/VpnId"
+      responses:
+        "204":
+          description: In use.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/VpnNotFound" }
+
+  /vpn/order:
+    put:
+      tags: [vpn]
+      operationId: orderVpns
+      summary: Set the order switching tries the saved VPNs in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  description: Every saved VPN's id, once each.
+                  items: { type: string }
+      responses:
+        "204":
+          description: Saved.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /vpn/failover:
+    put:
+      tags: [vpn]
+      operationId: putVpnFailover
+      summary: Switch to the next saved VPN when the one in use is down
+      description: |
+        When the VPN in use has been down (stopped by the kill switch) for
+        `minutes`, Umbra puts the next saved one in use, going round the
+        list. It only ever picks another saved VPN, and never switches back
+        by itself.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VpnFailover" }
       responses:
         "204":
           description: Saved.
@@ -623,7 +697,7 @@ paths:
     post:
       tags: [vpn]
       operationId: startWithoutVpn
-      summary: Release the hold left by removing the VPN
+      summary: Release the hold left by removing the last VPN
       description: Peers will see the computer's real address.
       responses:
         "204":
@@ -1294,8 +1368,19 @@ components:
       required: true
       description: The torrent's info hash (40 hex characters).
       schema: { type: string }
+    VpnId:
+      name: id
+      in: path
+      required: true
+      description: A saved VPN's id (VpnProfile.id).
+      schema: { type: string }
 
   responses:
+    VpnNotFound:
+      description: No saved VPN has that id (removed meanwhile?).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     TorrentNotFound:
       description: Umbra has no torrent with that hash (removed meanwhile?).
       content:
@@ -1801,19 +1886,19 @@ components:
 
     VpnStatus:
       type: object
-      required: [state, configured]
+      required: [state, configured, saved, failover]
       properties:
         state: { $ref: "#/components/schemas/VpnState" }
         message:
           type: string
           description: Why it is down or held, in plain words.
-        configured: { type: boolean }
+        configured: { type: boolean, description: "A VPN is saved." }
         problem:
           type: string
-          description: Why the stored config can't be used.
+          description: Why the VPN in use can't be used.
         publicKey:
           type: string
-          description: The config's public key (never the private one).
+          description: The public key of the VPN in use (never the private one).
         endpoint: { type: string }
         tunnelAddresses:
           type: array
@@ -1826,7 +1911,57 @@ components:
         checkedAt: { type: string, format: date-time }
         forwardedPort:
           type: integer
-          description: The port the VPN provider forwards (Settings → VPN); absent when none.
+          description: The port the VPN provider forwards to the VPN in use; absent when none.
+        saved:
+          type: array
+          description: The saved VPNs, in the order switching tries them.
+          items: { $ref: "#/components/schemas/VpnProfile" }
+        failover: { $ref: "#/components/schemas/VpnFailover" }
+        lastSwitch: { $ref: "#/components/schemas/VpnSwitch" }
+
+    VpnProfile:
+      type: object
+      description: A saved VPN. Its config (and private key) is never sent.
+      required: [id, name, inUse]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        inUse: { type: boolean }
+        endpoint: { type: string }
+        publicKey: { type: string }
+        tunnelAddresses:
+          type: array
+          items: { type: string }
+        forwardedPort:
+          type: integer
+          description: The port the VPN provider forwards to it; absent when none.
+        problem:
+          type: string
+          description: Why its config can't be used (unreadable after the secret key changed).
+
+    VpnFailover:
+      type: object
+      description: Switching to the next saved VPN when the one in use is down (off by default).
+      required: [enabled, minutes]
+      properties:
+        enabled: { type: boolean }
+        minutes:
+          type: integer
+          minimum: 1
+          maximum: 120
+          description: How long the VPN in use is down before switching.
+
+    VpnSwitch:
+      type: object
+      description: The last time switching (not the person) put another VPN in use. Names as they were then.
+      required: [fromId, fromName, toId, toName, at, minutes]
+      properties:
+        fromId: { type: string }
+        fromName: { type: string }
+        toId: { type: string }
+        toName: { type: string }
+        at: { type: string, format: date-time }
+        minutes: { type: integer, description: "How long the one left had been down." }
 
     SystemStatus:
       type: object

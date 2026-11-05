@@ -328,18 +328,31 @@ func TestListenPortBehindAVPNIsTheForwardedOne(t *testing.T) {
 	// WireGuard's handshakes go nowhere else.
 	conf := "[Interface]\nPrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\nAddress = 10.2.0.2/32\n\n" +
 		"[Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\nEndpoint = 127.0.0.1:1\nAllowedIPs = 0.0.0.0/0\n"
-	if err := e.settings.SetVPNConfig(ctx, conf); err != nil {
+	vpn, err := e.settings.AddVPN(ctx, "", conf, 0)
+	if err != nil {
 		t.Fatal(err)
 	}
 	e.get(t, "/app/preferences", &prefs)
 	if prefs["listen_port"] != float64(0) {
 		t.Errorf("behind a VPN with no forwarded port: %v", prefs["listen_port"])
 	}
-	if err := e.settings.SetVPNForwardedPort(ctx, 41234); err != nil {
+	if err := e.settings.EditVPN(ctx, vpn.ID, settings.VPNChange{ForwardedPort: new(41234)}); err != nil {
 		t.Fatal(err)
 	}
 	e.get(t, "/app/preferences", &prefs)
 	if prefs["listen_port"] != float64(41234) {
 		t.Errorf("behind a VPN forwarding 41234: %v", prefs["listen_port"])
+	}
+	// Another saved VPN put in use: its own port (M9).
+	other, err := e.settings.AddVPN(ctx, "Other", conf, 50000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.settings.UseVPN(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.get(t, "/app/preferences", &prefs)
+	if prefs["listen_port"] != float64(50000) {
+		t.Errorf("behind the other VPN, forwarding 50000: %v", prefs["listen_port"])
 	}
 }

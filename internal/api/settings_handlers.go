@@ -122,9 +122,16 @@ func (h *Handlers) PutConnectionSettings(w http.ResponseWriter, r *http.Request)
 // GetVpn returns the VPN's state and the addresses the world sees.
 func (h *Handlers) GetVpn(w http.ResponseWriter, r *http.Request, params gen.GetVpnParams) {
 	v := h.Settings.VPN()
-	out := gen.VpnStatus{Configured: v.HasVPN()}
-	if v.ForwardedPort != 0 {
-		out.ForwardedPort = &v.ForwardedPort
+	out := gen.VpnStatus{
+		Configured: v.HasVPN(),
+		Saved:      vpnProfilesOut(v),
+		Failover:   gen.VpnFailover{Enabled: v.Failover, Minutes: v.FailoverMinutes},
+	}
+	if port := v.ForwardedPort(); port != 0 {
+		out.ForwardedPort = &port
+	}
+	if sw := v.LastSwitch; sw != nil {
+		out.LastSwitch = &gen.VpnSwitch{FromId: sw.FromID, FromName: sw.FromName, ToId: sw.ToID, ToName: sw.ToName, At: sw.At, Minutes: sw.Minutes}
 	}
 	if sum, problem := v.Summary(); sum != nil {
 		out.PublicKey, out.Endpoint, out.TunnelAddresses = &sum.PublicKey, &sum.Endpoint, &sum.TunnelAddresses
@@ -166,45 +173,123 @@ func (h *Handlers) GetVpn(w http.ResponseWriter, r *http.Request, params gen.Get
 	writeJSON(w, http.StatusOK, out)
 }
 
-// PutVpnConfig stores a WireGuard config.
-func (h *Handlers) PutVpnConfig(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Config string `json:"config"`
+// vpnProfilesOut is the saved VPNs as the API shows them: summaries only,
+// never a config or a private key.
+func vpnProfilesOut(v settings.VPN) []gen.VpnProfile {
+	out := make([]gen.VpnProfile, 0, len(v.Saved))
+	for _, p := range v.Saved {
+		g := gen.VpnProfile{Id: p.ID, Name: p.Name, InUse: p.ID == v.Active}
+		if p.ForwardedPort != 0 {
+			g.ForwardedPort = &p.ForwardedPort
+		}
+		if sum, problem := p.Summary(); sum != nil {
+			g.Endpoint, g.PublicKey, g.TunnelAddresses = &sum.Endpoint, &sum.PublicKey, &sum.TunnelAddresses
+		} else {
+			g.Problem = &problem
+		}
+		out = append(out, g)
 	}
+	return out
+}
+
+// writeVpnError is writeServiceError, with a 404 for an unknown id.
+func (h *Handlers) writeVpnError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, settings.ErrNoSuchVPN) {
+		writeError(w, http.StatusNotFound, "not_found", "There is no saved VPN with that id (removed meanwhile?).", nil)
+		return
+	}
+	// A config's problems are in words for the person and never contain
+	// the key (engine/vpnconf.go).
+	h.writeServiceError(w, r, err)
+}
+
+// AddVpn saves a WireGuard config.
+func (h *Handlers) AddVpn(w http.ResponseWriter, r *http.Request) {
+	var body gen.AddVpnJSONBody
 	if !decode(w, r, &body) {
 		return
 	}
-	if err := h.Settings.SetVPNConfig(r.Context(), body.Config); err != nil {
-		// The config's problems are in words for the person and never
-		// contain the key (engine/vpnconf.go).
-		h.writeServiceError(w, r, err)
+	p, err := h.Settings.AddVPN(r.Context(), deref(body.Name), body.Config, deref(body.ForwardedPort))
+	if err != nil {
+		h.writeVpnError(w, r, err)
 		return
 	}
-	h.Logger.Info("VPN config saved", "client", client(r).IP)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// DeleteVpnConfig removes the VPN; torrents are held.
-func (h *Handlers) DeleteVpnConfig(w http.ResponseWriter, r *http.Request) {
-	if err := h.Settings.RemoveVPN(r.Context()); err != nil {
-		h.writeServiceError(w, r, err)
-		return
+	h.Logger.Info("VPN config saved", "name", p.Name, "client", client(r).IP)
+	v := h.Settings.VPN()
+	for _, g := range vpnProfilesOut(v) {
+		if g.Id == p.ID {
+			writeJSON(w, http.StatusCreated, g)
+			return
+		}
 	}
-	h.Logger.Info("VPN removed; torrents are held until started without it", "client", client(r).IP)
-	w.WriteHeader(http.StatusNoContent)
+	w.WriteHeader(http.StatusCreated) // removed meanwhile
 }
 
-// PutVpnPortForwarding sets the port the VPN provider forwards.
-func (h *Handlers) PutVpnPortForwarding(w http.ResponseWriter, r *http.Request) {
-	var body gen.PutVpnPortForwardingJSONBody
+// EditVpn renames a saved VPN, sets its port or replaces its file.
+func (h *Handlers) EditVpn(w http.ResponseWriter, r *http.Request, id gen.VpnId) {
+	var body gen.EditVpnJSONBody
 	if !decode(w, r, &body) {
 		return
 	}
-	if err := h.Settings.SetVPNForwardedPort(r.Context(), body.Port); err != nil {
-		h.writeServiceError(w, r, err)
+	err := h.Settings.EditVPN(r.Context(), id, settings.VPNChange{Name: body.Name, Config: body.Config, ForwardedPort: body.ForwardedPort})
+	if err != nil {
+		h.writeVpnError(w, r, err)
 		return
 	}
-	h.Logger.Info("VPN forwarded port set", "port", body.Port, "client", client(r).IP)
+	p, _ := h.Settings.VPN().Find(id)
+	h.Logger.Info("saved VPN changed", "name", p.Name, "new config", body.Config != nil, "port", p.ForwardedPort, "client", client(r).IP)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// RemoveVpn removes a saved VPN; the last one's removal holds torrents.
+func (h *Handlers) RemoveVpn(w http.ResponseWriter, r *http.Request, id gen.VpnId) {
+	if err := h.Settings.RemoveVPN(r.Context(), id); err != nil {
+		h.writeVpnError(w, r, err)
+		return
+	}
+	if h.Settings.VPN().HasVPN() {
+		h.Logger.Info("saved VPN removed", "id", id, "client", client(r).IP)
+	} else {
+		h.Logger.Info("VPN removed; torrents are held until started without it", "client", client(r).IP)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// UseVpn puts a saved VPN in use.
+func (h *Handlers) UseVpn(w http.ResponseWriter, r *http.Request, id gen.VpnId) {
+	if err := h.Settings.UseVPN(r.Context(), id); err != nil {
+		h.writeVpnError(w, r, err)
+		return
+	}
+	p, _ := h.Settings.VPN().Find(id)
+	h.Logger.Info("VPN put in use", "name", p.Name, "client", client(r).IP)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// OrderVpns sets the order switching tries the saved VPNs in.
+func (h *Handlers) OrderVpns(w http.ResponseWriter, r *http.Request) {
+	var body gen.OrderVpnsJSONBody
+	if !decode(w, r, &body) {
+		return
+	}
+	if err := h.Settings.OrderVPNs(r.Context(), body.Ids); err != nil {
+		h.writeVpnError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// PutVpnFailover sets switching when the VPN in use is down.
+func (h *Handlers) PutVpnFailover(w http.ResponseWriter, r *http.Request) {
+	var body gen.VpnFailover
+	if !decode(w, r, &body) {
+		return
+	}
+	if err := h.Settings.SetVPNFailover(r.Context(), body.Enabled, body.Minutes); err != nil {
+		h.writeVpnError(w, r, err)
+		return
+	}
+	h.Logger.Info("VPN switching set", "on", body.Enabled, "minutes", body.Minutes, "client", client(r).IP)
 	w.WriteHeader(http.StatusNoContent)
 }
 

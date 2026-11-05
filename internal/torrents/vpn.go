@@ -46,7 +46,8 @@ type enginePlan struct {
 	problem string
 }
 
-// planFor works out how to run the engine for these settings. The second
+// planFor works out how to run the engine for these settings: behind the
+// saved VPN in use, if there is one (M9). The second
 // result is the parsed VPN config, for modeVPN.
 func planFor(v settings.VPN) (enginePlan, *engine.WireGuardConfig) {
 	if !v.HasVPN() {
@@ -55,11 +56,12 @@ func planFor(v settings.VPN) (enginePlan, *engine.WireGuardConfig) {
 	if _, problem := v.Summary(); problem != "" {
 		return enginePlan{mode: modeBlocked, hold: true, problem: problem}, nil
 	}
-	cfg, err := engine.ParseWireGuard(v.Config)
+	cur, _ := v.Current()
+	cfg, err := engine.ParseWireGuard(cur.Config)
 	if err != nil {
 		return enginePlan{mode: modeBlocked, hold: true, problem: err.Error()}, nil
 	}
-	return enginePlan{mode: modeVPN, vpnText: v.Config}, cfg
+	return enginePlan{mode: modeVPN, vpnText: cur.Config}, cfg
 }
 
 // startVPNLocked starts the tunnel and the watch that tells people when it is

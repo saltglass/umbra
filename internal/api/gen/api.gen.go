@@ -1294,37 +1294,84 @@ type User struct {
 	Username  string `json:"username"`
 }
 
+// VpnFailover Switching to the next saved VPN when the one in use is down (off by default).
+type VpnFailover struct {
+	Enabled bool `json:"enabled"`
+
+	// Minutes How long the VPN in use is down before switching.
+	Minutes int `json:"minutes"`
+}
+
+// VpnProfile A saved VPN. Its config (and private key) is never sent.
+type VpnProfile struct {
+	Endpoint *string `json:"endpoint,omitempty"`
+
+	// ForwardedPort The port the VPN provider forwards to it; absent when none.
+	ForwardedPort *int   `json:"forwardedPort,omitempty"`
+	Id            string `json:"id"`
+	InUse         bool   `json:"inUse"`
+	Name          string `json:"name"`
+
+	// Problem Why its config can't be used (unreadable after the secret key changed).
+	Problem         *string   `json:"problem,omitempty"`
+	PublicKey       *string   `json:"publicKey,omitempty"`
+	TunnelAddresses *[]string `json:"tunnelAddresses,omitempty"`
+}
+
 // VpnState defines model for VpnState.
 type VpnState string
 
 // VpnStatus defines model for VpnStatus.
 type VpnStatus struct {
-	CheckedAt  *time.Time `json:"checkedAt,omitempty"`
-	Configured bool       `json:"configured"`
-	Endpoint   *string    `json:"endpoint,omitempty"`
+	CheckedAt *time.Time `json:"checkedAt,omitempty"`
 
-	// ForwardedPort The port the VPN provider forwards (Settings → VPN); absent when none.
+	// Configured A VPN is saved.
+	Configured bool    `json:"configured"`
+	Endpoint   *string `json:"endpoint,omitempty"`
+
+	// Failover Switching to the next saved VPN when the one in use is down (off by default).
+	Failover VpnFailover `json:"failover"`
+
+	// ForwardedPort The port the VPN provider forwards to the VPN in use; absent when none.
 	ForwardedPort *int       `json:"forwardedPort,omitempty"`
 	IpError       *string    `json:"ipError,omitempty"`
 	LastHandshake *time.Time `json:"lastHandshake,omitempty"`
 
+	// LastSwitch The last time switching (not the person) put another VPN in use. Names as they were then.
+	LastSwitch *VpnSwitch `json:"lastSwitch,omitempty"`
+
 	// Message Why it is down or held, in plain words.
 	Message *string `json:"message,omitempty"`
 
-	// Problem Why the stored config can't be used.
+	// Problem Why the VPN in use can't be used.
 	Problem *string `json:"problem,omitempty"`
 
-	// PublicKey The config's public key (never the private one).
+	// PublicKey The public key of the VPN in use (never the private one).
 	PublicKey *string `json:"publicKey,omitempty"`
 
 	// RealIp The computer's own address (not shown to peers).
-	RealIp          *string    `json:"realIp,omitempty"`
-	Since           *time.Time `json:"since,omitempty"`
-	State           VpnState   `json:"state"`
-	TunnelAddresses *[]string  `json:"tunnelAddresses,omitempty"`
+	RealIp *string `json:"realIp,omitempty"`
+
+	// Saved The saved VPNs, in the order switching tries them.
+	Saved           []VpnProfile `json:"saved"`
+	Since           *time.Time   `json:"since,omitempty"`
+	State           VpnState     `json:"state"`
+	TunnelAddresses *[]string    `json:"tunnelAddresses,omitempty"`
 
 	// VpnIp The address peers see.
 	VpnIp *string `json:"vpnIp,omitempty"`
+}
+
+// VpnSwitch The last time switching (not the person) put another VPN in use. Names as they were then.
+type VpnSwitch struct {
+	At       time.Time `json:"at"`
+	FromId   string    `json:"fromId"`
+	FromName string    `json:"fromName"`
+
+	// Minutes How long the one left had been down.
+	Minutes int    `json:"minutes"`
+	ToId    string `json:"toId"`
+	ToName  string `json:"toName"`
 }
 
 // Hash defines model for Hash.
@@ -1339,6 +1386,9 @@ type LogSearch = string
 // LogTorrent defines model for LogTorrent.
 type LogTorrent = string
 
+// VpnId defines model for VpnId.
+type VpnId = string
+
 // EngineDown defines model for EngineDown.
 type EngineDown = Error
 
@@ -1350,6 +1400,9 @@ type Unauthorized = Error
 
 // ValidationError defines model for ValidationError.
 type ValidationError = Error
+
+// VpnNotFound defines model for VpnNotFound.
+type VpnNotFound = Error
 
 // SsoCallbackParams defines parameters for SsoCallback.
 type SsoCallbackParams struct {
@@ -1404,15 +1457,26 @@ type GetVpnParams struct {
 	Refresh *bool `form:"refresh,omitempty" json:"refresh,omitempty"`
 }
 
-// PutVpnConfigJSONBody defines parameters for PutVpnConfig.
-type PutVpnConfigJSONBody struct {
+// AddVpnJSONBody defines parameters for AddVpn.
+type AddVpnJSONBody struct {
 	// Config The .conf file's text.
-	Config string `json:"config"`
+	Config        string  `json:"config"`
+	ForwardedPort *int    `json:"forwardedPort,omitempty"`
+	Name          *string `json:"name,omitempty"`
 }
 
-// PutVpnPortForwardingJSONBody defines parameters for PutVpnPortForwarding.
-type PutVpnPortForwardingJSONBody struct {
-	Port int `json:"port"`
+// EditVpnJSONBody defines parameters for EditVpn.
+type EditVpnJSONBody struct {
+	// Config A new .conf file's text.
+	Config        *string `json:"config,omitempty"`
+	ForwardedPort *int    `json:"forwardedPort,omitempty"`
+	Name          *string `json:"name,omitempty"`
+}
+
+// OrderVpnsJSONBody defines parameters for OrderVpns.
+type OrderVpnsJSONBody struct {
+	// Ids Every saved VPN's id, once each.
+	Ids []string `json:"ids"`
 }
 
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
@@ -1487,11 +1551,17 @@ type AddTorrentTrackersJSONRequestBody = TrackerUrls
 // SetTorrentTrackersJSONRequestBody defines body for SetTorrentTrackers for application/json ContentType.
 type SetTorrentTrackersJSONRequestBody = TrackerTiers
 
-// PutVpnConfigJSONRequestBody defines body for PutVpnConfig for application/json ContentType.
-type PutVpnConfigJSONRequestBody PutVpnConfigJSONBody
+// AddVpnJSONRequestBody defines body for AddVpn for application/json ContentType.
+type AddVpnJSONRequestBody AddVpnJSONBody
 
-// PutVpnPortForwardingJSONRequestBody defines body for PutVpnPortForwarding for application/json ContentType.
-type PutVpnPortForwardingJSONRequestBody PutVpnPortForwardingJSONBody
+// EditVpnJSONRequestBody defines body for EditVpn for application/json ContentType.
+type EditVpnJSONRequestBody EditVpnJSONBody
+
+// PutVpnFailoverJSONRequestBody defines body for PutVpnFailover for application/json ContentType.
+type PutVpnFailoverJSONRequestBody = VpnFailover
+
+// OrderVpnsJSONRequestBody defines body for OrderVpns for application/json ContentType.
+type OrderVpnsJSONRequestBody OrderVpnsJSONBody
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -1669,16 +1739,25 @@ type ServerInterface interface {
 	// GetVpn The VPN's state, and the addresses the world sees
 	// (GET /vpn)
 	GetVpn(w http.ResponseWriter, r *http.Request, params GetVpnParams)
-	// DeleteVpnConfig Remove the VPN
-	// (DELETE /vpn/config)
-	DeleteVpnConfig(w http.ResponseWriter, r *http.Request)
-	// PutVpnConfig Upload a WireGuard config, replacing any other
-	// (PUT /vpn/config)
-	PutVpnConfig(w http.ResponseWriter, r *http.Request)
-	// PutVpnPortForwarding Set the port the VPN provider forwards
-	// (PUT /vpn/port-forwarding)
-	PutVpnPortForwarding(w http.ResponseWriter, r *http.Request)
-	// StartWithoutVpn Release the hold left by removing the VPN
+	// AddVpn Save a WireGuard config
+	// (POST /vpn/configs)
+	AddVpn(w http.ResponseWriter, r *http.Request)
+	// RemoveVpn Remove a saved VPN
+	// (DELETE /vpn/configs/{id})
+	RemoveVpn(w http.ResponseWriter, r *http.Request, id VpnId)
+	// EditVpn Rename a saved VPN, set its forwarded port or replace its file
+	// (PATCH /vpn/configs/{id})
+	EditVpn(w http.ResponseWriter, r *http.Request, id VpnId)
+	// UseVpn Put a saved VPN in use
+	// (POST /vpn/configs/{id}/use)
+	UseVpn(w http.ResponseWriter, r *http.Request, id VpnId)
+	// PutVpnFailover Switch to the next saved VPN when the one in use is down
+	// (PUT /vpn/failover)
+	PutVpnFailover(w http.ResponseWriter, r *http.Request)
+	// OrderVpns Set the order switching tries the saved VPNs in
+	// (PUT /vpn/order)
+	OrderVpns(w http.ResponseWriter, r *http.Request)
+	// StartWithoutVpn Release the hold left by removing the last VPN
 	// (POST /vpn/start-without)
 	StartWithoutVpn(w http.ResponseWriter, r *http.Request)
 }
@@ -2035,25 +2114,43 @@ func (_ Unimplemented) GetVpn(w http.ResponseWriter, r *http.Request, params Get
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// DeleteVpnConfig Remove the VPN
-// (DELETE /vpn/config)
-func (_ Unimplemented) DeleteVpnConfig(w http.ResponseWriter, r *http.Request) {
+// AddVpn Save a WireGuard config
+// (POST /vpn/configs)
+func (_ Unimplemented) AddVpn(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// PutVpnConfig Upload a WireGuard config, replacing any other
-// (PUT /vpn/config)
-func (_ Unimplemented) PutVpnConfig(w http.ResponseWriter, r *http.Request) {
+// RemoveVpn Remove a saved VPN
+// (DELETE /vpn/configs/{id})
+func (_ Unimplemented) RemoveVpn(w http.ResponseWriter, r *http.Request, id VpnId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// PutVpnPortForwarding Set the port the VPN provider forwards
-// (PUT /vpn/port-forwarding)
-func (_ Unimplemented) PutVpnPortForwarding(w http.ResponseWriter, r *http.Request) {
+// EditVpn Rename a saved VPN, set its forwarded port or replace its file
+// (PATCH /vpn/configs/{id})
+func (_ Unimplemented) EditVpn(w http.ResponseWriter, r *http.Request, id VpnId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// StartWithoutVpn Release the hold left by removing the VPN
+// UseVpn Put a saved VPN in use
+// (POST /vpn/configs/{id}/use)
+func (_ Unimplemented) UseVpn(w http.ResponseWriter, r *http.Request, id VpnId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutVpnFailover Switch to the next saved VPN when the one in use is down
+// (PUT /vpn/failover)
+func (_ Unimplemented) PutVpnFailover(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// OrderVpns Set the order switching tries the saved VPNs in
+// (PUT /vpn/order)
+func (_ Unimplemented) OrderVpns(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StartWithoutVpn Release the hold left by removing the last VPN
 // (POST /vpn/start-without)
 func (_ Unimplemented) StartWithoutVpn(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -3255,11 +3352,11 @@ func (siw *ServerInterfaceWrapper) GetVpn(w http.ResponseWriter, r *http.Request
 	handler.ServeHTTP(w, r)
 }
 
-// DeleteVpnConfig operation middleware
-func (siw *ServerInterfaceWrapper) DeleteVpnConfig(w http.ResponseWriter, r *http.Request) {
+// AddVpn operation middleware
+func (siw *ServerInterfaceWrapper) AddVpn(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteVpnConfig(w, r)
+		siw.Handler.AddVpn(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3269,11 +3366,23 @@ func (siw *ServerInterfaceWrapper) DeleteVpnConfig(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
-// PutVpnConfig operation middleware
-func (siw *ServerInterfaceWrapper) PutVpnConfig(w http.ResponseWriter, r *http.Request) {
+// RemoveVpn operation middleware
+func (siw *ServerInterfaceWrapper) RemoveVpn(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id VpnId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutVpnConfig(w, r)
+		siw.Handler.RemoveVpn(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3283,11 +3392,77 @@ func (siw *ServerInterfaceWrapper) PutVpnConfig(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
-// PutVpnPortForwarding operation middleware
-func (siw *ServerInterfaceWrapper) PutVpnPortForwarding(w http.ResponseWriter, r *http.Request) {
+// EditVpn operation middleware
+func (siw *ServerInterfaceWrapper) EditVpn(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id VpnId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutVpnPortForwarding(w, r)
+		siw.Handler.EditVpn(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UseVpn operation middleware
+func (siw *ServerInterfaceWrapper) UseVpn(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id VpnId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UseVpn(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutVpnFailover operation middleware
+func (siw *ServerInterfaceWrapper) PutVpnFailover(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutVpnFailover(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// OrderVpns operation middleware
+func (siw *ServerInterfaceWrapper) OrderVpns(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OrderVpns(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3515,13 +3690,22 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/vpn", wrapper.GetVpn)
 	})
 	r.Group(func(r chi.Router) {
-		r.Delete(options.BaseURL+"/vpn/config", wrapper.DeleteVpnConfig)
+		r.Post(options.BaseURL+"/vpn/configs", wrapper.AddVpn)
 	})
 	r.Group(func(r chi.Router) {
-		r.Put(options.BaseURL+"/vpn/config", wrapper.PutVpnConfig)
+		r.Delete(options.BaseURL+"/vpn/configs/{id}", wrapper.RemoveVpn)
 	})
 	r.Group(func(r chi.Router) {
-		r.Put(options.BaseURL+"/vpn/port-forwarding", wrapper.PutVpnPortForwarding)
+		r.Patch(options.BaseURL+"/vpn/configs/{id}", wrapper.EditVpn)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/vpn/configs/{id}/use", wrapper.UseVpn)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/vpn/order", wrapper.OrderVpns)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/vpn/failover", wrapper.PutVpnFailover)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/vpn/start-without", wrapper.StartWithoutVpn)

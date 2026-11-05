@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { Toaster } from "sonner";
@@ -128,6 +128,16 @@ describe("Settings → VPN", () => {
           realIp: "203.0.113.9",
           since: new Date(Date.now() - 3_600_000).toISOString(),
           lastHandshake: new Date().toISOString(),
+          saved: [
+            {
+              id: "a",
+              name: "Amsterdam",
+              inUse: true,
+              endpoint: "vpn.example.net:51820",
+              publicKey: "PUBKEY=",
+            },
+          ],
+          failover: { enabled: false, minutes: 5 },
         },
       }),
     });
@@ -135,19 +145,27 @@ describe("Settings → VPN", () => {
     expect(await screen.findByText("Connected")).toBeInTheDocument();
     expect(screen.getByText("198.51.100.7")).toBeInTheDocument();
     expect(screen.getByText("vpn.example.net:51820")).toBeInTheDocument();
+    expect(screen.getByText("In use")).toBeInTheDocument();
+    expect(screen.getByText("Save a second VPN for this to do anything.")).toBeInTheDocument();
     expect(screen.getByText(/Tunnel up for 1 hour/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start without VPN" })).toBeNull();
   });
 
-  it("saves the port the VPN forwards, says why one is refused, and empty turns it off", async () => {
+  it("saves the port forwarded to the VPN in use, says why one is refused, and empty turns it off", async () => {
     let port: number | undefined;
     const calls = fakeServer({
       "GET /vpn": () => ({
         status: 200,
-        body: { state: "connected", configured: true, forwardedPort: port },
+        body: {
+          state: "connected",
+          configured: true,
+          forwardedPort: port,
+          saved: [{ id: "a", name: "Amsterdam", inUse: true, forwardedPort: port }],
+          failover: { enabled: false, minutes: 5 },
+        },
       }),
-      "PUT /vpn/port-forwarding": (body) => {
-        const p = (body as { port: number }).port;
+      "PATCH /vpn/configs/a": (body) => {
+        const p = (body as { forwardedPort: number }).forwardedPort;
         if (p !== 0 && p < 1024) {
           return {
             status: 422,
@@ -175,18 +193,26 @@ describe("Settings → VPN", () => {
     await user.clear(box);
     await user.type(box, "{Enter}");
     await waitFor(() =>
-      expect(calls.filter((c) => c.key === "PUT /vpn/port-forwarding").map((c) => c.body)).toEqual([
-        { port: 80 },
-        { port: 41234 },
-        { port: 0 },
+      expect(calls.filter((c) => c.key === "PATCH /vpn/configs/a").map((c) => c.body)).toEqual([
+        { forwardedPort: 80 },
+        { forwardedPort: 41234 },
+        { forwardedPort: 0 },
       ]),
     );
   });
 
   it("shows why an uploaded config was refused", async () => {
     fakeServer({
-      "GET /vpn": () => ({ status: 200, body: { state: "none", configured: false } }),
-      "PUT /vpn/config": () => ({
+      "GET /vpn": () => ({
+        status: 200,
+        body: {
+          state: "none",
+          configured: false,
+          saved: [],
+          failover: { enabled: false, minutes: 5 },
+        },
+      }),
+      "POST /vpn/configs": () => ({
         status: 422,
         body: {
           code: "invalid",
@@ -202,6 +228,110 @@ describe("Settings → VPN", () => {
       .setup()
       .upload(input, new File(["[Interface]\n"], "wg.conf", { type: "text/plain" }));
     expect(await screen.findByText("There's no [Peer] section.")).toBeInTheDocument();
+  });
+
+  describe("with two saved VPNs", () => {
+    const two = () =>
+      fakeServer({
+        "GET /vpn": () => ({
+          status: 200,
+          body: {
+            state: "connected",
+            configured: true,
+            saved: [
+              { id: "a", name: "Amsterdam", inUse: false, endpoint: "nl.example.net:1637" },
+              {
+                id: "b",
+                name: "Zurich",
+                inUse: true,
+                endpoint: "ch.example.net:1637",
+                forwardedPort: 41234,
+              },
+            ],
+            forwardedPort: 41234,
+            failover: { enabled: false, minutes: 5 },
+            lastSwitch: {
+              fromId: "a",
+              fromName: "Amsterdam",
+              toId: "b",
+              toName: "Zurich",
+              at: new Date().toISOString(),
+              minutes: 5,
+            },
+          },
+        }),
+        "POST /vpn/configs/a/use": () => ({ status: 204 }),
+        "PUT /vpn/order": () => ({ status: 204 }),
+        "PUT /vpn/failover": () => ({ status: 204 }),
+        "DELETE /vpn/configs/b": () => ({ status: 204 }),
+        "PATCH /vpn/configs/a": () => ({
+          status: 422,
+          body: { code: "invalid", message: "Invalid", fields: { name: "Give the VPN a name." } },
+        }),
+      });
+
+    it("lists them with their ports, and says when switching moved here", async () => {
+      two();
+      render(<VpnPage />, { wrapper });
+      expect(await screen.findByText(/Switched here from Amsterdam at/)).toBeInTheDocument();
+      expect(screen.getByText(/down for 5 minutes/)).toBeInTheDocument();
+      expect(screen.getByText(/port 41234 forwarded/)).toBeInTheDocument();
+      expect(screen.getByText(/no forwarded port/)).toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: "Use this one" })).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "Move Amsterdam up" })).toBeDisabled();
+    });
+
+    it("puts one in use, reorders them and turns switching on", async () => {
+      const calls = two();
+      render(<VpnPage />, { wrapper });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Use this one" }));
+      await user.click(screen.getByRole("button", { name: "Move Amsterdam down" }));
+      await user.click(screen.getByLabelText("Switch to the next VPN"));
+      await waitFor(() =>
+        expect(calls.map((c) => c.key)).toEqual(
+          expect.arrayContaining([
+            "POST /vpn/configs/a/use",
+            "PUT /vpn/order",
+            "PUT /vpn/failover",
+          ]),
+        ),
+      );
+      expect(calls.find((c) => c.key === "PUT /vpn/order")?.body).toEqual({ ids: ["b", "a"] });
+      expect(calls.find((c) => c.key === "PUT /vpn/failover")?.body).toEqual({
+        enabled: true,
+        minutes: 5,
+      });
+    });
+
+    it("says where torrents go when the one in use is removed", async () => {
+      const calls = two();
+      render(<VpnPage />, { wrapper });
+      const user = userEvent.setup();
+      const removes = await screen.findAllByRole("button", { name: "Remove" });
+      await user.click(removes[1] as HTMLElement);
+      expect(
+        await screen.findByText("It's in use: torrents switch to Amsterdam."),
+      ).toBeInTheDocument();
+      await user.click(screen.getAllByRole("button", { name: "Remove" }).at(-1) as HTMLElement);
+      await waitFor(() => expect(calls.some((c) => c.key === "DELETE /vpn/configs/b")).toBe(true));
+    });
+
+    it("edits one, showing why a change was refused", async () => {
+      const calls = two();
+      render(<VpnPage />, { wrapper });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Edit Amsterdam" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      await user.clear(dialog.getByLabelText("Name"));
+      await user.type(dialog.getByLabelText("Forwarded port"), "50000");
+      await user.click(dialog.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText("Give the VPN a name.")).toBeInTheDocument();
+      expect(calls.find((c) => c.key === "PATCH /vpn/configs/a")?.body).toEqual({
+        name: "",
+        forwardedPort: 50000,
+      });
+    });
   });
 });
 

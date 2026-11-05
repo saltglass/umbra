@@ -313,28 +313,117 @@ func TestSecuritySettings(t *testing.T) {
 	}
 }
 
-// The VPN's forwarded port is set, shown with the VPN's status, checked,
-// and turned off with 0.
-func TestVPNForwardedPort(t *testing.T) {
+// testVPNConf is a WireGuard config for a server on this computer that
+// isn't there: the engine starts behind it and stays connecting, reaching
+// nothing beyond 127.0.0.1.
+const testVPNConf = "[Interface]\nPrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\nAddress = 10.2.0.2/32\n\n" +
+	"[Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\nEndpoint = 127.0.0.1:9\nAllowedIPs = 0.0.0.0/0\n"
+
+// Saved VPNs (M9): added, listed without their configs, each with its own
+// forwarded port, edited, put in use, ordered and removed, with switching
+// set; unknown ids are 404s and bad input is explained.
+func TestSavedVPNs(t *testing.T) {
 	e := newEnv(t)
 	e.do(t, "POST", "/auth/setup", `{"username":"dan","password":"a-good-password"}`, nil)
-	if c := e.do(t, "PUT", "/vpn/port-forwarding", `{"port":41234}`, nil); c != 204 {
-		t.Fatalf("save: %d", c)
+	type profile struct {
+		ID            string `json:"id"`
+		Name          string `json:"name"`
+		InUse         bool   `json:"inUse"`
+		Endpoint      string `json:"endpoint"`
+		ForwardedPort int    `json:"forwardedPort"`
 	}
-	var v map[string]any
-	if e.do(t, "GET", "/vpn", "", &v); v["forwardedPort"] != float64(41234) {
-		t.Errorf("status: %v", v)
+	type status struct {
+		Configured    bool      `json:"configured"`
+		ForwardedPort int       `json:"forwardedPort"`
+		Saved         []profile `json:"saved"`
+		Failover      struct {
+			Enabled bool `json:"enabled"`
+			Minutes int  `json:"minutes"`
+		} `json:"failover"`
 	}
 	var er struct {
 		Fields map[string]string `json:"fields"`
 	}
-	if c := e.do(t, "PUT", "/vpn/port-forwarding", `{"port":80}`, &er); c != 422 || er.Fields["port"] == "" {
-		t.Errorf("port 80: %d %+v", c, er)
+	conf, _ := json.Marshal(testVPNConf)
+	get := func() (st status) {
+		t.Helper()
+		var raw json.RawMessage
+		if c := e.do(t, "GET", "/vpn", "", &raw); c != 200 {
+			t.Fatalf("GET /vpn: %d", c)
+		}
+		if strings.Contains(string(raw), "yAnz5TF") || strings.Contains(string(raw), "PrivateKey") {
+			t.Fatal("GET /vpn shows a private key")
+		}
+		_ = json.Unmarshal(raw, &st)
+		return st
 	}
-	e.do(t, "PUT", "/vpn/port-forwarding", `{"port":0}`, nil)
-	v = nil
-	if e.do(t, "GET", "/vpn", "", &v); v["forwardedPort"] != nil {
-		t.Errorf("off, still shows %v", v["forwardedPort"])
+
+	if st := get(); st.Configured || len(st.Saved) != 0 || st.Failover.Enabled || st.Failover.Minutes != 5 {
+		t.Errorf("before any VPN: %+v", st)
+	}
+	if c := e.do(t, "POST", "/vpn/configs", `{"config":"nonsense","forwardedPort":80}`, &er); c != 422 || er.Fields["config"] == "" || er.Fields["port"] == "" {
+		t.Errorf("a bad config: %d %+v", c, er)
+	}
+	var a, b profile
+	if c := e.do(t, "POST", "/vpn/configs", `{"config":`+string(conf)+`,"forwardedPort":41234}`, &a); c != 201 || a.Name != "127.0.0.1" || !a.InUse || a.Endpoint != "127.0.0.1:9" {
+		t.Fatalf("add: %d %+v", c, a)
+	}
+	if c := e.do(t, "POST", "/vpn/configs", `{"config":`+string(conf)+`,"name":"Backup"}`, &b); c != 201 || b.InUse || b.Name != "Backup" {
+		t.Fatalf("add a second: %d %+v", c, b)
+	}
+	if st := get(); !st.Configured || len(st.Saved) != 2 || st.ForwardedPort != 41234 || st.Saved[0].ForwardedPort != 41234 || st.Saved[1].ForwardedPort != 0 {
+		t.Errorf("two saved: %+v", st)
+	}
+
+	if c := e.do(t, "PATCH", "/vpn/configs/"+b.ID, `{"forwardedPort":52000,"name":"Zurich"}`, nil); c != 204 {
+		t.Errorf("edit: %d", c)
+	}
+	if c := e.do(t, "PATCH", "/vpn/configs/"+b.ID, `{"forwardedPort":5}`, &er); c != 422 || er.Fields["port"] == "" {
+		t.Errorf("port 5: %d %+v", c, er)
+	}
+	if c := e.do(t, "POST", "/vpn/configs/"+b.ID+"/use", "", nil); c != 204 {
+		t.Errorf("use: %d", c)
+	}
+	if st := get(); st.ForwardedPort != 52000 || !st.Saved[1].InUse || st.Saved[1].Name != "Zurich" || st.Saved[0].InUse {
+		t.Errorf("after using the second: %+v", st)
+	}
+
+	if c := e.do(t, "PUT", "/vpn/order", `{"ids":["`+b.ID+`"]}`, &er); c != 422 || er.Fields["ids"] == "" {
+		t.Errorf("an order missing one: %d %+v", c, er)
+	}
+	if c := e.do(t, "PUT", "/vpn/order", `{"ids":["`+b.ID+`","`+a.ID+`"]}`, nil); c != 204 {
+		t.Errorf("order: %d", c)
+	}
+	if st := get(); st.Saved[0].ID != b.ID {
+		t.Errorf("after ordering: %+v", st.Saved)
+	}
+	if c := e.do(t, "PUT", "/vpn/failover", `{"enabled":true,"minutes":0}`, &er); c != 422 || er.Fields["minutes"] == "" {
+		t.Errorf("0 minutes: %d %+v", c, er)
+	}
+	if c := e.do(t, "PUT", "/vpn/failover", `{"enabled":true,"minutes":10}`, nil); c != 204 {
+		t.Errorf("failover: %d", c)
+	}
+	if st := get(); !st.Failover.Enabled || st.Failover.Minutes != 10 {
+		t.Errorf("failover: %+v", st.Failover)
+	}
+
+	for _, req := range [][2]string{{"PATCH", "/vpn/configs/nothere"}, {"DELETE", "/vpn/configs/nothere"}, {"POST", "/vpn/configs/nothere/use"}} {
+		if c := e.do(t, req[0], req[1], `{"name":"x"}`, nil); c != 404 {
+			t.Errorf("%s %s: %d, want 404", req[0], req[1], c)
+		}
+	}
+
+	// Removing the one in use moves to the other; removing the last holds.
+	if c := e.do(t, "DELETE", "/vpn/configs/"+b.ID, "", nil); c != 204 {
+		t.Errorf("remove: %d", c)
+	}
+	if st := get(); len(st.Saved) != 1 || !st.Saved[0].InUse || st.ForwardedPort != 41234 {
+		t.Errorf("after removing the one in use: %+v", st)
+	}
+	e.do(t, "DELETE", "/vpn/configs/"+a.ID, "", nil)
+	var held map[string]any
+	if e.do(t, "GET", "/vpn", "", &held); held["state"] != "held" || held["configured"] != false {
+		t.Errorf("after removing the last: %v", held)
 	}
 }
 
