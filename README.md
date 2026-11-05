@@ -195,10 +195,19 @@ torrent traffic goes through it; if the tunnel drops, every torrent stops
 until it's back. Nothing falls back to your normal connection. The top
 bar shows whether the VPN is up and the address peers see.
 
+**Several VPNs.** You can save more than one WireGuard file (another
+server, another provider), each with its own forwarded port, and choose
+which one is in use with "Use this one". With "Switch when down" turned
+on, Umbra moves to the next saved VPN once the one in use has been down
+for the minutes you set (5 to start with), going round the list until
+one connects. It only ever switches to another saved VPN, never to your
+normal connection, and it doesn't switch back by itself.
+
 **Port forwarding.** Behind a VPN, peers can only connect in if the VPN
 provider forwards a port to you. With a provider where you set one up on
 its website (AirVPN: Client Area → Ports; Windscribe and others), enter
-it in Settings → VPN → "Forwarded port", and Umbra listens on it inside
+it in Settings → VPN → "Forwarded port" (each saved VPN has its own),
+and Umbra listens on it inside
 the tunnel (if the provider asks for a local port, give the same
 number). Umbra never opens a port on your router. Providers that hand
 out ports on request (ProtonVPN's NAT-PMP) aren't supported, and
@@ -327,7 +336,8 @@ the server, press "Send" to try it, then turn on "Send emails".
 
 You choose what's emailed: a download finishing (several at once come in
 one email), a torrent with a problem (an error, its files gone, or every
-torrent stopped), the VPN down for 5 minutes and back again, and the
+torrent stopped), the VPN down for 5 minutes and back again (and a
+switch to another saved VPN), and the
 disk below the level Settings → Downloads keeps free. Each is told once,
 not again until it has cleared, and a restart doesn't repeat what's
 already so. Mail goes out over your normal connection, not the VPN. The

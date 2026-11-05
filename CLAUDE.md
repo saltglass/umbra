@@ -297,6 +297,12 @@ come across with the engine and must keep passing.
   private IP (an indexer on the home network) is fetched directly; names
   are still looked up through the VPN (`torrents/fetch.go`). If the VPN can't be built,
   the engine starts *held* (no sockets), never unprotected.
+- **Saved VPNs** (M9, docs/m9-plan.md): several configs, each sealed on
+  its own with its own forwarded port; one is in use
+  (`settings.VPN.Current`). Switching when it's down
+  (`torrents/failover.go`, opt-in) only ever changes which saved one is
+  in use, through the settings, like choosing one by hand; it goes round
+  the list for ever and never switches back by itself.
 - Kill-switch states: `connecting` (no handshake yet, nothing runs),
   `connected` (handshake in the last 180 s), `down` (handshake went stale,
   the tunnel failed, or the IP check shows the real address), `held` (VPN

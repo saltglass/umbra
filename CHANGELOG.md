@@ -2,6 +2,20 @@
 
 What changed in each version of Umbra, newest first.
 
+## Unreleased
+
+- **Saved VPNs.** Settings → VPN keeps several WireGuard files, each
+  with its own name and forwarded port; "Use this one" switches between
+  them. Your current VPN becomes the first saved one, with its port.
+- **Switch when down** (off to start with): when the VPN in use has been
+  down for a set time (5 minutes to start with), Umbra moves to the next
+  saved VPN, going round the list until one connects, and emails you
+  (Settings → Notifications' VPN setting). It never leaves the VPN.
+- **API:** `PUT /api/v1/vpn/config`, `DELETE /api/v1/vpn/config` and
+  `PUT /api/v1/vpn/port-forwarding` are replaced by `/api/v1/vpn/configs`
+  (add, edit, remove, use), `/api/v1/vpn/order` and
+  `/api/v1/vpn/failover`. The qBittorrent API is unchanged.
+
 ## 0.2.0 (2026-11-04)
 
 - **One look.** The Classic look (near-black violet with a violet-to-cyan
