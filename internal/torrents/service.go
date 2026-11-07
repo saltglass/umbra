@@ -25,6 +25,9 @@ type Service struct {
 	categoryMu sync.Mutex
 	// creator makes torrents (create.go).
 	creator creator
+	// uploads are files being sent from the browser to make a torrent of
+	// (upload.go).
+	uploads uploads
 }
 
 // Close stops any torrent being made, then closes the engine.
@@ -71,6 +74,10 @@ func (s *Service) Run(ctx context.Context) {
 	s.followSchedule(&lastScheduled)
 	failover := time.NewTicker(failoverEvery)
 	defer failover.Stop()
+	// Uploads left with nothing new for a day are deleted, then hourly.
+	s.expireUploads()
+	expire := time.NewTicker(time.Hour)
+	defer expire.Stop()
 	var watch failoverWatch
 	for {
 		select {
@@ -78,6 +85,8 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-failover.C:
 			s.checkFailover(ctx, &watch)
+		case <-expire.C:
+			s.expireUploads()
 		case <-changed:
 			s.Apply(WantedFrom(s.settings))
 		case <-tick.C:

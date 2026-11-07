@@ -45,6 +45,9 @@ type CreateRequest struct {
 	// Path is the file or folder to share: a full path inside the download
 	// folder or a category's folder (not one of those folders itself).
 	Path string
+	// Upload, instead of Path, is a finished upload (upload.go): its files
+	// are moved into place, and that's what's shared.
+	Upload string
 	// Trackers, in tiers (qBittorrent's blank line between tiers).
 	Trackers [][]string
 	// Private keeps the torrent off the DHT and peer exchange (BEP 27).
@@ -188,6 +191,23 @@ func (s *Service) Create(req CreateRequest) (Creation, error) {
 	}
 	if req.Category != "" && !s.HasCategory(req.Category) {
 		errs.Add("category", "There's no category called "+req.Category+". Add it in Settings → Downloads first.")
+	}
+	if req.Upload != "" && strings.TrimSpace(req.Path) != "" {
+		errs.Add("path", "Share a path or an upload, not both.")
+	}
+	if err := errs.Err(); err != nil {
+		return Creation{}, err
+	}
+	if req.Upload != "" {
+		// Everything else is checked first: the move can't be undone.
+		if pl, ok := choosePieceLength(req.PieceLength, 1); !ok || pl == 0 {
+			return Creation{}, fieldErr("pieceLength", badPieceLength)
+		}
+		final, err := s.finishUpload(req.Upload)
+		if err != nil {
+			return Creation{}, err
+		}
+		req.Path = final
 	}
 	plan, err := s.planShare(req.Path)
 	if err != nil {
