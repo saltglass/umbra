@@ -7,6 +7,7 @@ import {
   ArrowUpToLine,
   ChevronDown,
   Folder,
+  FolderPlus,
   Pause,
   Play,
   Plus,
@@ -53,6 +54,7 @@ export function Toolbar({
   onColumns,
   onClear,
   onAdd,
+  onCreate,
   onRemove,
   onMove,
 }: {
@@ -65,6 +67,8 @@ export function Toolbar({
   onColumns: (cols: VisibleColumn[] | undefined) => void;
   onClear: () => void;
   onAdd: () => void;
+  /** Create torrent… (M8), from the menu beside Add. */
+  onCreate: () => void;
   onRemove: () => void;
   onMove: () => void;
 }) {
@@ -130,11 +134,35 @@ export function Toolbar({
       aria-label="Torrents"
       className="flex h-12 flex-none items-center gap-1.5 border-b border-border px-3"
     >
-      <Button variant="primary" onClick={onAdd}>
-        <Plus aria-hidden="true" />
-        Add
-        <Kbd className="border-transparent bg-[rgba(0,0,0,0.18)] text-ink">a</Kbd>
-      </Button>
+      <span className="inline-flex">
+        <Button variant="primary" className="rounded-r-none" onClick={onAdd}>
+          <Plus aria-hidden="true" />
+          Add
+          <Kbd className="border-transparent bg-[rgba(0,0,0,0.18)] text-ink">a</Kbd>
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="primary"
+              size="icon"
+              aria-label="More ways to add"
+              className="w-6 rounded-l-none border-l border-l-[rgba(0,0,0,0.18)]"
+            >
+              <ChevronDown aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem onSelect={onAdd}>
+              <Plus aria-hidden="true" />
+              Add torrents…
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onCreate}>
+              <FolderPlus aria-hidden="true" />
+              Create torrent…
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </span>
       <span className="mx-1.5 h-5 w-px flex-none bg-border-2" />
       <Button variant="ghost" disabled={none} onClick={() => actions.pause(targets)}>
         <Pause aria-hidden="true" />

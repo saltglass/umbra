@@ -4,6 +4,7 @@ import { ArrowDown, Magnet, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DetailPanel, type DetailTab } from "@/components/detail/DetailPanel";
 import { AddDialog } from "@/components/dialogs/AddDialog";
+import { CreateDialog, type CreateTarget } from "@/components/dialogs/CreateDialog";
 import { LimitsDialog } from "@/components/dialogs/LimitsDialog";
 import { MoveDialog, RemoveDialog } from "@/components/dialogs/RemoveMove";
 import { TagsList } from "@/components/dialogs/TagInput";
@@ -28,6 +29,7 @@ import {
 } from "@/components/ui/dialog";
 import { useActions } from "@/hooks/actions";
 import { useAddFromAnywhere } from "@/hooks/anywhere";
+import { useCreationToasts, useUploads, workNote } from "@/hooks/creations";
 import { feed, useFeed } from "@/hooks/feed";
 import { downloadFinished } from "@/hooks/notify";
 import { useIsPhone } from "@/hooks/phone";
@@ -114,7 +116,9 @@ export function TorrentsPage() {
   );
   const qc = useQueryClient();
   const { preferences, update } = usePreferences();
-  const { torrents, loaded, transfer } = useFeed();
+  const { torrents, loaded, transfer, creations } = useFeed();
+  const uploadJobs = useUploads();
+  useCreationToasts(creations);
   const actions = useActions();
   const phone = useIsPhone();
 
@@ -304,6 +308,14 @@ export function TorrentsPage() {
           freeSpace={transfer?.freeSpace}
           knownTags={knownTags}
           onClose={() => setDialog(undefined)}
+          onCreate={() => setDialog({ kind: "create" })}
+        />
+      )}
+      {dialog?.kind === "create" && (
+        <CreateDialog
+          follow={dialog.follow}
+          knownTags={knownTags}
+          onClose={() => setDialog(undefined)}
         />
       )}
       {dialog?.kind === "remove" && (
@@ -417,6 +429,7 @@ export function TorrentsPage() {
             onColumns={(cols) => update({ columns: cols })}
             onClear={() => setChecked(new Set())}
             onAdd={() => openAdd()}
+            onCreate={() => setDialog({ kind: "create" })}
             onRemove={() => setDialog({ kind: "remove", torrents: targets })}
             onMove={() => setDialog({ kind: "move", torrents: targets })}
           />
@@ -470,7 +483,22 @@ export function TorrentsPage() {
           />
         </main>
       </div>
-      <StatusBar transfer={transfer} />
+      <StatusBar
+        transfer={transfer}
+        note={(() => {
+          const n = workNote(uploadJobs, creations);
+          return n
+            ? {
+                label: n.label,
+                onClick: () =>
+                  setDialog({
+                    kind: "create",
+                    follow: { jobKey: n.jobKey, creationId: n.creationId },
+                  }),
+              }
+            : undefined;
+        })()}
+      />
       {overlays}
     </div>
   );
@@ -478,6 +506,7 @@ export function TorrentsPage() {
 
 type Dialog =
   | { kind: "add"; text: string; files: File[] }
+  | { kind: "create"; follow?: CreateTarget }
   | { kind: "remove" | "move" | "tags" | "limits"; torrents: Torrent[] };
 
 /** The design's drop overlay, while files are dragged over the window. */

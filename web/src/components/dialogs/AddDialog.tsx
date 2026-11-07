@@ -67,12 +67,15 @@ export function AddDialog({
   freeSpace,
   knownTags,
   onClose,
+  onCreate,
 }: {
   initialText?: string;
   initialFiles?: File[];
   freeSpace?: number;
   knownTags: string[];
   onClose: () => void;
+  /** Opens Create torrent instead (M8). */
+  onCreate?: () => void;
 }) {
   const [text, setText] = useState(initialText);
   const [items, setItems] = useState<Item[]>([]);
@@ -403,6 +406,15 @@ export function AddDialog({
           <MagnetHandlerOffer />
         </div>
         <DialogFooter>
+          {onCreate && items.length === 0 && (
+            <button
+              type="button"
+              onClick={onCreate}
+              className="cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-[550] text-accent-text"
+            >
+              Create a torrent…
+            </button>
+          )}
           <span className="text-[12.5px] text-fg-3">
             {[
               fresh.length && `${fresh.length} new`,

@@ -8,6 +8,7 @@ type Snapshot = components["schemas"]["TorrentsSnapshot"];
 type Delta = components["schemas"]["TorrentsDelta"];
 export type Transfer = components["schemas"]["Transfer"];
 export type Finished = components["schemas"]["TorrentFinished"];
+export type Creation = components["schemas"]["Creation"];
 
 /**
  * The live torrent list and totals, from GET /events (Server-Sent Events):
@@ -27,6 +28,8 @@ export type FeedState = {
   /** Undefined until the first snapshot. */
   loaded: boolean;
   transfer?: Transfer;
+  /** Torrents being made (Create torrent), once the server has sent them. */
+  creations?: Creation[];
   /** live: the stream is open; reconnecting: it dropped and is retrying. */
   connection: "connecting" | "live" | "reconnecting";
 };
@@ -68,6 +71,11 @@ class Feed {
     };
   }
 
+  /** Puts the list of torrents being made in at once (after starting or removing one). */
+  setCreations(list: Creation[]) {
+    this.set({ creations: list });
+  }
+
   /** Puts a torrent's new row in at once, before the next delta (after an action). */
   patch(rows: Torrent[]) {
     const next = new Map(this.state.torrents);
@@ -96,6 +104,9 @@ class Feed {
     es.addEventListener("torrents.delta", (e) => this.delta(JSON.parse((e as MessageEvent).data)));
     es.addEventListener("transfer", (e) =>
       this.set({ transfer: JSON.parse((e as MessageEvent).data) }),
+    );
+    es.addEventListener("creations", (e) =>
+      this.set({ creations: JSON.parse((e as MessageEvent).data) }),
     );
     es.addEventListener("torrent.finished", (e) => {
       const f = JSON.parse((e as MessageEvent).data) as Finished;
