@@ -235,14 +235,16 @@ func (e *Engine) setFolder(hash, folder string, byPerson bool) error {
 	return err
 }
 
-// moveFiles moves the files of a torrent that isn't loaded.
+// moveFiles moves the files of a torrent that isn't loaded. If one can't be
+// moved, those already moved are put back.
 func moveFiles(info *metainfo.Info, from, to string) error {
 	steps, err := planMove(info, from, to)
 	if err != nil {
 		return err
 	}
-	for _, s := range steps {
+	for i, s := range steps {
 		if err := renameOrCopy(s.src, s.dst); err != nil {
+			undoMoves(steps[:i], to)
 			return fmt.Errorf("couldn't move %s: %w", filepath.Base(s.src), err)
 		}
 	}

@@ -221,9 +221,7 @@ func (ms *movableStorage) relocate(to string, live bool) error {
 		}
 		if err := renameOrCopy(s.src, s.dst); err != nil {
 			// Put back what was moved and carry on from the old folder.
-			for _, d := range done {
-				_ = os.Rename(d.dst, d.src)
-			}
+			undoMoves(done, to)
 			cleanup()
 			_ = ms.open(context.Background())
 			return fmt.Errorf("couldn't move %s: %w", filepath.Base(s.src), err)
@@ -281,6 +279,22 @@ func planMove(info *metainfo.Info, from, to string) ([]moveStep, error) {
 		steps = append(steps, moveStep{src, dst})
 	}
 	return steps, nil
+}
+
+// undoMoves puts the files of a move that failed part way back where they
+// were, the way they went (a rename, or a copy back to the other
+// filesystem), last first, and removes the folders that leaves empty in to.
+// Then the torrent's files are all in its recorded folder again, and trying
+// the move again doesn't find its own files in the way.
+func undoMoves(done []moveStep, to string) {
+	back := make([]moveStep, 0, len(done))
+	for i := len(done) - 1; i >= 0; i-- {
+		back = append(back, moveStep{src: done[i].dst, dst: done[i].src})
+	}
+	for _, s := range back {
+		_ = renameOrCopy(s.src, s.dst)
+	}
+	removeEmptyDirs(back, to)
 }
 
 // removeEmptyDirs removes the folders a move left empty inside from.

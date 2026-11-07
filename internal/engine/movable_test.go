@@ -152,3 +152,72 @@ func TestMoveByHandOverridesTheIncompleteFolder(t *testing.T) {
 		t.Errorf("save %s final %q", rec.SavePath, rec.FinalPath)
 	}
 }
+
+// A move that fails part way puts back the files it had moved, so they are
+// all in the torrent's recorded folder again and trying again works. The
+// torrent's own folder is made read-only, so Subs/en.srt (first, in a folder
+// of its own) moves and movie.mkv (next, straight in it) can't.
+func TestAFailedMovePutsBackWhatItMoved(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can rename out of a read-only folder")
+	}
+	check := func(t *testing.T, c *content, folder string) {
+		t.Helper()
+		for rel, data := range c.files {
+			got, err := os.ReadFile(filepath.Join(folder, c.name, filepath.FromSlash(rel)))
+			if err != nil || len(got) != len(data) {
+				t.Errorf("%s isn't whole in %s: %v", rel, folder, err)
+			}
+		}
+	}
+	lock := func(t *testing.T, c *content) func() {
+		t.Helper()
+		if err := os.Chmod(c.root, 0o555); err != nil { //nolint:gosec // a test folder
+			t.Fatal(err)
+		}
+		return func() { _ = os.Chmod(c.root, 0o755) } //nolint:gosec // a test folder
+	}
+
+	t.Run("not loaded", func(t *testing.T) {
+		c := makeContent(t, "Locked.2020", contentOpts{})
+		info, err := c.mi.UnmarshalInfo()
+		if err != nil {
+			t.Fatal(err)
+		}
+		to := t.TempDir()
+		unlock := lock(t, c)
+		if err := moveFiles(&info, c.parent, to); err == nil {
+			t.Fatal("the move worked from a read-only folder")
+		}
+		unlock()
+		check(t, c, c.parent)
+		if _, err := os.Stat(filepath.Join(to, c.name)); err == nil {
+			t.Errorf("the failed move left %s behind", filepath.Join(to, c.name))
+		}
+		if err := moveFiles(&info, c.parent, to); err != nil {
+			t.Fatalf("trying again: %v", err)
+		}
+		check(t, c, to)
+	})
+
+	t.Run("loaded", func(t *testing.T) {
+		c := makeContent(t, "LockedLoaded.2020", contentOpts{})
+		e, _ := openEngine(t, &loopbackNet{}, engineOpts{})
+		hash, _ := e.Add(AddRequest{Torrent: c.torrent, Category: cat, SavePath: c.parent})
+		waitFor(t, e, hash, "being finished", 20*time.Second, func(s Status) bool { return s.Progress >= 1 })
+		to := t.TempDir()
+		unlock := lock(t, c)
+		if err := e.SetFolder(hash, to); err == nil {
+			t.Fatal("the move worked from a read-only folder")
+		}
+		unlock()
+		check(t, c, c.parent)
+		if st := status(t, e, hash); st.SavePath != c.parent {
+			t.Errorf("the torrent's folder is %s after a failed move", st.SavePath)
+		}
+		if err := e.SetFolder(hash, to); err != nil {
+			t.Fatalf("trying again: %v", err)
+		}
+		check(t, c, to)
+	})
+}
