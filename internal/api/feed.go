@@ -25,7 +25,8 @@ type Feed struct {
 
 	mu   sync.Mutex
 	rev  int64
-	last map[string]gen.Torrent
+	last map[string]gen.Torrent // the list as at rev, by hash
+	list []gen.Torrent          // the same, in the engine's order
 }
 
 // NewFeed makes a Feed and has the broker send its snapshot to every new
@@ -65,12 +66,9 @@ func (f *Feed) Run(ctx context.Context) {
 		if f.broker.Subscribers() == 0 {
 			continue
 		}
-		if d, finished, ok := f.delta(); ok {
-			f.broker.Publish(events.Event{Type: events.TorrentsDelta, Data: d})
-			for _, t := range finished {
-				f.broker.Publish(events.Event{Type: events.TorrentFinished, Data: gen.TorrentFinished{Hash: t.Hash, Name: t.Name, Size: t.Size}})
-			}
-		}
+		f.mu.Lock()
+		_ = f.stepLocked() // the engine isn't running: nothing to send
+		f.mu.Unlock()
 		f.broker.Publish(events.Event{Type: events.Transfer, Data: toTransfer(f.torrents.Transfer())})
 	}
 }
@@ -89,34 +87,32 @@ func (f *Feed) current() (map[string]gen.Torrent, []gen.Torrent, error) {
 	return m, list, nil
 }
 
-// Snapshot is the whole list, at the current rev.
+// Snapshot is the whole list, at the current rev. When the list has
+// changed since the feed last sent it, the change goes to every open
+// stream first (as a beat would send it), so the rev the snapshot is at
+// is one every browser already connected is brought to as well; a
+// snapshot never takes a change without it being sent.
 func (f *Feed) Snapshot() (gen.TorrentsSnapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	m, list, err := f.current()
-	if err != nil {
+	if err := f.stepLocked(); err != nil {
 		return gen.TorrentsSnapshot{}, err
 	}
-	// A snapshot that differs from what the feed last sent moves rev on,
-	// so a browser holding it ignores a delta made from the older list.
-	if !reflect.DeepEqual(m, f.last) {
-		f.rev++
-		f.last = m
-	}
-	return gen.TorrentsSnapshot{Rev: f.rev, Torrents: list}, nil
+	return gen.TorrentsSnapshot{Rev: f.rev, Torrents: f.list}, nil
 }
 
-// delta is what changed since the last snapshot or delta, and the
-// torrents among them that have just finished; ok is false when nothing
-// changed (or the engine isn't running).
-func (f *Feed) delta() (d gen.TorrentsDelta, finished []gen.Torrent, ok bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+// stepLocked sends what changed since the last snapshot or delta, and the
+// "finished" events among it, and moves rev on; it sends nothing when
+// nothing changed (or when the engine isn't running: the error). It
+// publishes while holding f.mu, so the deltas reach every stream in the
+// order of their revs.
+func (f *Feed) stepLocked() error {
 	m, list, err := f.current()
 	if err != nil {
-		return gen.TorrentsDelta{}, nil, false
+		return err
 	}
-	d = gen.TorrentsDelta{From: f.rev, Changed: []gen.Torrent{}, Removed: []string{}}
+	var finished []gen.Torrent
+	d := gen.TorrentsDelta{From: f.rev, Changed: []gen.Torrent{}, Removed: []string{}}
 	for _, t := range list {
 		old, known := f.last[t.Hash]
 		if !known || !reflect.DeepEqual(old, t) {
@@ -131,13 +127,18 @@ func (f *Feed) delta() (d gen.TorrentsDelta, finished []gen.Torrent, ok bool) {
 			d.Removed = append(d.Removed, hash)
 		}
 	}
+	f.list = list
 	if len(d.Changed) == 0 && len(d.Removed) == 0 {
-		return d, nil, false
+		return nil
 	}
 	f.rev++
 	f.last = m
 	d.Rev = f.rev
-	return d, finished, true
+	f.broker.Publish(events.Event{Type: events.TorrentsDelta, Data: d})
+	for _, t := range finished {
+		f.broker.Publish(events.Event{Type: events.TorrentFinished, Data: gen.TorrentFinished{Hash: t.Hash, Name: t.Name, Size: t.Size}})
+	}
+	return nil
 }
 
 // justFinished says a torrent the browsers last saw downloading has

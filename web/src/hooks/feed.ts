@@ -16,7 +16,9 @@ export type Finished = components["schemas"]["TorrentFinished"];
  * anything uses it.
  *
  * A delta applies only on top of the version it follows (`from` = our
- * `rev`); otherwise something was missed, and the list is fetched again.
+ * `rev`); one up to a version we already have is skipped (a new stream's
+ * snapshot is followed by the change it took, sent to every stream);
+ * otherwise something was missed, and the list is fetched again.
  */
 export type FeedState = {
   /** Every torrent, keyed by hash. A new Map after each change. */
@@ -116,6 +118,7 @@ class Feed {
   }
 
   private delta(d: Delta) {
+    if (d.rev <= this.state.rev) return; // already in the list we have
     if (d.from !== this.state.rev) {
       void this.refetch();
       return;

@@ -180,6 +180,11 @@ func TestEventsStreamStartsWithTheList(t *testing.T) {
 		if err := json.Unmarshal([]byte(data), &d); err != nil {
 			t.Fatal(err)
 		}
+		if d.Rev <= snap.Rev {
+			// Already in the snapshot: the change it took, sent to every
+			// stream, this one too (the browser skips it).
+			continue
+		}
 		if d.From != snap.Rev || d.Rev != snap.Rev+1 || len(d.Changed) != 1 || d.Changed[0]["hash"] != hash {
 			t.Errorf("delta %s after snapshot rev %d", data, snap.Rev)
 		}
