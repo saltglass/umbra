@@ -124,8 +124,10 @@ See docs/m7-plan.md. The Paper look (Classic, a second look, was removed
 in 0.2.0), each person's accent, three fonts and corners in Settings → Appearance; new
 installs start light. Fonts bundled; every palette's contrast tested.
 
-### M8 · Creating torrents (medium–large) — tabled 2026-11-03
-Planned in docs/m8-plan.md, with recommendations; not started.
+### M8 · Creating torrents, with uploads (large) — started 2026-11-06
+See docs/m8-plan.md. Tabled 2026-11-03, taken up again with uploads from
+the browser (resumable, into the default or a category's folder) for an
+Umbra on another machine.
 
 ### M9 · Saved VPNs, and switching when one is down (medium) — done 2026-11-05
 See docs/m9-plan.md. Several WireGuard configs saved, each with its own
