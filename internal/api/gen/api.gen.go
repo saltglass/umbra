@@ -106,6 +106,30 @@ func (e ColumnId) Valid() bool {
 	}
 }
 
+// Defines values for CreationState.
+const (
+	CreationStateDone    CreationState = "done"
+	CreationStateFailed  CreationState = "failed"
+	CreationStateQueued  CreationState = "queued"
+	CreationStateReading CreationState = "reading"
+)
+
+// Valid indicates whether the value is a known member of the CreationState enum.
+func (e CreationState) Valid() bool {
+	switch e {
+	case CreationStateDone:
+		return true
+	case CreationStateFailed:
+		return true
+	case CreationStateQueued:
+		return true
+	case CreationStateReading:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FilePriority.
 const (
 	High   FilePriority = "high"
@@ -533,6 +557,12 @@ type Category struct {
 	UploadLimitKBs *int `json:"uploadLimitKBs,omitempty"`
 }
 
+// ChunkReceived defines model for ChunkReceived.
+type ChunkReceived struct {
+	// Received How much of the file has arrived; the next chunk starts here.
+	Received int64 `json:"received"`
+}
+
 // ColumnId defines model for ColumnId.
 type ColumnId string
 
@@ -547,6 +577,77 @@ type ConnectionSettings struct {
 	Dht        bool `json:"dht"`
 	ListenPort int  `json:"listenPort"`
 	Pex        bool `json:"pex"`
+}
+
+// CreateTorrent defines model for CreateTorrent.
+type CreateTorrent struct {
+	Category *string `json:"category,omitempty"`
+	Comment  *string `json:"comment,omitempty"`
+
+	// Path A file or folder on the server.
+	Path *string `json:"path,omitempty"`
+
+	// PieceLength Bytes, a power of two from 16 KB to 64 MB; 0 or none is Automatic.
+	PieceLength *int64 `json:"pieceLength,omitempty"`
+
+	// Private Keeps it off the DHT and peer exchange.
+	Private *bool `json:"private,omitempty"`
+
+	// Seed Add it to the list, seeding, when it's made.
+	Seed *bool `json:"seed,omitempty"`
+
+	// Source Some private trackers ask for this.
+	Source *string   `json:"source,omitempty"`
+	Tags   *[]string `json:"tags,omitempty"`
+
+	// Trackers Tiers of tracker addresses (a blank line between tiers in the dialog).
+	Trackers *[][]string `json:"trackers,omitempty"`
+
+	// Upload Instead of path: a finished upload's id.
+	Upload *string `json:"upload,omitempty"`
+}
+
+// Creation defines model for Creation.
+type Creation struct {
+	// Error Why it failed, or (done) why it couldn't start seeding.
+	Error *string `json:"error,omitempty"`
+	Files int     `json:"files"`
+
+	// Hash The info hash, once made.
+	Hash *string `json:"hash,omitempty"`
+	Id   string  `json:"id"`
+	Name string  `json:"name"`
+
+	// Path The file or folder shared.
+	Path        string `json:"path"`
+	PieceLength int64  `json:"pieceLength"`
+	Pieces      int    `json:"pieces"`
+	Private     bool   `json:"private"`
+
+	// Read Bytes read so far.
+	Read int64 `json:"read"`
+
+	// Seeding It was added to the list.
+	Seeding bool      `json:"seeding"`
+	Size    int64     `json:"size"`
+	Started time.Time `json:"started"`
+
+	// State queued waits for the one before it; reading works out the pieces.
+	State CreationState `json:"state"`
+}
+
+// CreationState queued waits for the one before it; reading works out the pieces.
+type CreationState string
+
+// CreationPreview defines model for CreationPreview.
+type CreationPreview struct {
+	Files int `json:"files"`
+
+	// Name The torrent's name (empty for an upload's size).
+	Name        *string `json:"name,omitempty"`
+	PieceLength int64   `json:"pieceLength"`
+	Pieces      int     `json:"pieces"`
+	Size        int64   `json:"size"`
 }
 
 // Credentials defines model for Credentials.
@@ -629,6 +730,29 @@ type FilePriorities struct {
 
 // FilePriority defines model for FilePriority.
 type FilePriority string
+
+// FolderEntry defines model for FolderEntry.
+type FolderEntry struct {
+	Folder bool `json:"folder"`
+
+	// Name Its name; at the top, the folder's label ("Downloads", or a category's name).
+	Name string `json:"name"`
+	Path string `json:"path"`
+
+	// Size A file's size in bytes.
+	Size *int64 `json:"size,omitempty"`
+}
+
+// FolderListing defines model for FolderListing.
+type FolderListing struct {
+	Entries []FolderEntry `json:"entries"`
+
+	// Parent The folder above, while it's still one that can be listed; empty at the top.
+	Parent *string `json:"parent,omitempty"`
+
+	// Path The folder listed; empty for the list of folders.
+	Path *string `json:"path,omitempty"`
+}
 
 // FontHeadings defines model for FontHeadings.
 type FontHeadings string
@@ -1002,6 +1126,13 @@ type SsoSettingsUpdate struct {
 	RequiredGroup string  `json:"requiredGroup"`
 }
 
+// StartUpload defines model for StartUpload.
+type StartUpload struct {
+	// Category Where the files will live: its folder; none is the default download folder.
+	Category *string      `json:"category,omitempty"`
+	Files    []UploadFile `json:"files"`
+}
+
 // SystemStatus defines model for SystemStatus.
 type SystemStatus struct {
 	StartedAt time.Time `json:"startedAt"`
@@ -1284,6 +1415,43 @@ type Transfer struct {
 	VpnIp *string `json:"vpnIp,omitempty"`
 }
 
+// Upload defines model for Upload.
+type Upload struct {
+	Category *string `json:"category,omitempty"`
+
+	// Complete Every file is whole: it can be made into a torrent.
+	Complete bool               `json:"complete"`
+	Files    []UploadFileStatus `json:"files"`
+
+	// Folder Where it will live.
+	Folder string `json:"folder"`
+	Id     string `json:"id"`
+	Name   string `json:"name"`
+
+	// Path folder/name.
+	Path     string    `json:"path"`
+	Received int64     `json:"received"`
+	Size     int64     `json:"size"`
+	Started  time.Time `json:"started"`
+
+	// Updated The last chunk; a day with nothing new deletes it.
+	Updated time.Time `json:"updated"`
+}
+
+// UploadFile defines model for UploadFile.
+type UploadFile struct {
+	// Path Starting with the torrent's name ("Holiday/day1.jpg"), or one file alone ("notes.txt").
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// UploadFileStatus defines model for UploadFileStatus.
+type UploadFileStatus struct {
+	Path     string `json:"path"`
+	Received int64  `json:"received"`
+	Size     int64  `json:"size"`
+}
+
 // User defines model for User.
 type User struct {
 	HasPassword bool  `json:"hasPassword"`
@@ -1374,6 +1542,9 @@ type VpnSwitch struct {
 	ToName  string `json:"toName"`
 }
 
+// CreationId defines model for CreationId.
+type CreationId = string
+
 // Hash defines model for Hash.
 type Hash = string
 
@@ -1386,8 +1557,14 @@ type LogSearch = string
 // LogTorrent defines model for LogTorrent.
 type LogTorrent = string
 
+// UploadId defines model for UploadId.
+type UploadId = string
+
 // VpnId defines model for VpnId.
 type VpnId = string
+
+// CreationNotFound defines model for CreationNotFound.
+type CreationNotFound = Error
 
 // EngineDown defines model for EngineDown.
 type EngineDown = Error
@@ -1397,6 +1574,9 @@ type TorrentNotFound = Error
 
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
+
+// UploadNotFound defines model for UploadNotFound.
+type UploadNotFound = Error
 
 // ValidationError defines model for ValidationError.
 type ValidationError = Error
@@ -1415,6 +1595,24 @@ type SsoCallbackParams struct {
 // SsoStartParams defines parameters for SsoStart.
 type SsoStartParams struct {
 	Link *bool `form:"link,omitempty" json:"link,omitempty"`
+}
+
+// PreviewCreationJSONBody defines parameters for PreviewCreation.
+type PreviewCreationJSONBody struct {
+	// Path A file or folder on the server.
+	Path *string `json:"path,omitempty"`
+
+	// PieceLength Bytes; 0 or none is Automatic.
+	PieceLength *int64 `json:"pieceLength,omitempty"`
+
+	// Size Instead of path: the upload's total size.
+	Size *int64 `json:"size,omitempty"`
+}
+
+// ListFolderParams defines parameters for ListFolder.
+type ListFolderParams struct {
+	// Path A full path inside one of the folders; empty lists the folders.
+	Path *string `form:"path,omitempty" json:"path,omitempty"`
 }
 
 // GetLogsParams defines parameters for GetLogs.
@@ -1452,6 +1650,12 @@ type GetLogStreamParams struct {
 	After *int64 `form:"after,omitempty" json:"after,omitempty"`
 }
 
+// UploadChunkParams defines parameters for UploadChunk.
+type UploadChunkParams struct {
+	// Offset The byte of the file the chunk starts at.
+	Offset int64 `form:"offset" json:"offset"`
+}
+
 // GetVpnParams defines parameters for GetVpn.
 type GetVpnParams struct {
 	Refresh *bool `form:"refresh,omitempty" json:"refresh,omitempty"`
@@ -1487,6 +1691,12 @@ type ChangePasswordJSONRequestBody = PasswordChange
 
 // SetupJSONRequestBody defines body for Setup for application/json ContentType.
 type SetupJSONRequestBody = Credentials
+
+// CreateTorrentJSONRequestBody defines body for CreateTorrent for application/json ContentType.
+type CreateTorrentJSONRequestBody = CreateTorrent
+
+// PreviewCreationJSONRequestBody defines body for PreviewCreation for application/json ContentType.
+type PreviewCreationJSONRequestBody PreviewCreationJSONBody
 
 // PutPreferencesJSONRequestBody defines body for PutPreferences for application/json ContentType.
 type PutPreferencesJSONRequestBody = Preferences
@@ -1551,6 +1761,9 @@ type AddTorrentTrackersJSONRequestBody = TrackerUrls
 // SetTorrentTrackersJSONRequestBody defines body for SetTorrentTrackers for application/json ContentType.
 type SetTorrentTrackersJSONRequestBody = TrackerTiers
 
+// StartUploadJSONRequestBody defines body for StartUpload for application/json ContentType.
+type StartUploadJSONRequestBody = StartUpload
+
 // AddVpnJSONRequestBody defines body for AddVpn for application/json ContentType.
 type AddVpnJSONRequestBody AddVpnJSONBody
 
@@ -1589,9 +1802,27 @@ type ServerInterface interface {
 	// GetAuthState What the sign-in page needs to know
 	// (GET /auth/state)
 	GetAuthState(w http.ResponseWriter, r *http.Request)
+	// ListCreations Torrents being made, and made (until dismissed or a restart)
+	// (GET /creations)
+	ListCreations(w http.ResponseWriter, r *http.Request)
+	// CreateTorrent Make a torrent
+	// (POST /creations)
+	CreateTorrent(w http.ResponseWriter, r *http.Request)
+	// PreviewCreation What a torrent would hold, for the dialog's summary
+	// (POST /creations/preview)
+	PreviewCreation(w http.ResponseWriter, r *http.Request)
+	// RemoveCreation Cancel a torrent being made, or dismiss a made one
+	// (DELETE /creations/{id})
+	RemoveCreation(w http.ResponseWriter, r *http.Request, id CreationId)
+	// DownloadCreation The made torrent's .torrent file
+	// (GET /creations/{id}/torrent)
+	DownloadCreation(w http.ResponseWriter, r *http.Request, id CreationId)
 	// GetEvents Live updates (Server-Sent Events)
 	// (GET /events)
 	GetEvents(w http.ResponseWriter, r *http.Request)
+	// ListFolder What's in a folder, for choosing what to share (Create torrent)
+	// (GET /folders)
+	ListFolder(w http.ResponseWriter, r *http.Request, params ListFolderParams)
 	// GetLogs Recent log lines, for System → Logs
 	// (GET /logs)
 	GetLogs(w http.ResponseWriter, r *http.Request, params GetLogsParams)
@@ -1736,6 +1967,18 @@ type ServerInterface interface {
 	// GetTransfer Totals for the top bar and status bar
 	// (GET /transfer)
 	GetTransfer(w http.ResponseWriter, r *http.Request)
+	// ListUploads Uploads under way, with how much of each file has arrived
+	// (GET /uploads)
+	ListUploads(w http.ResponseWriter, r *http.Request)
+	// StartUpload Start sending files to make a torrent of
+	// (POST /uploads)
+	StartUpload(w http.ResponseWriter, r *http.Request)
+	// CancelUpload Cancel an upload; everything it had sent is deleted
+	// (DELETE /uploads/{id})
+	CancelUpload(w http.ResponseWriter, r *http.Request, id UploadId)
+	// UploadChunk One chunk of one file (at most 8 MB)
+	// (PUT /uploads/{id}/files/{index})
+	UploadChunk(w http.ResponseWriter, r *http.Request, id UploadId, index int, params UploadChunkParams)
 	// GetVpn The VPN's state, and the addresses the world sees
 	// (GET /vpn)
 	GetVpn(w http.ResponseWriter, r *http.Request, params GetVpnParams)
@@ -1814,9 +2057,45 @@ func (_ Unimplemented) GetAuthState(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListCreations Torrents being made, and made (until dismissed or a restart)
+// (GET /creations)
+func (_ Unimplemented) ListCreations(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateTorrent Make a torrent
+// (POST /creations)
+func (_ Unimplemented) CreateTorrent(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PreviewCreation What a torrent would hold, for the dialog's summary
+// (POST /creations/preview)
+func (_ Unimplemented) PreviewCreation(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RemoveCreation Cancel a torrent being made, or dismiss a made one
+// (DELETE /creations/{id})
+func (_ Unimplemented) RemoveCreation(w http.ResponseWriter, r *http.Request, id CreationId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DownloadCreation The made torrent's .torrent file
+// (GET /creations/{id}/torrent)
+func (_ Unimplemented) DownloadCreation(w http.ResponseWriter, r *http.Request, id CreationId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetEvents Live updates (Server-Sent Events)
 // (GET /events)
 func (_ Unimplemented) GetEvents(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListFolder What's in a folder, for choosing what to share (Create torrent)
+// (GET /folders)
+func (_ Unimplemented) ListFolder(w http.ResponseWriter, r *http.Request, params ListFolderParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2108,6 +2387,30 @@ func (_ Unimplemented) GetTransfer(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListUploads Uploads under way, with how much of each file has arrived
+// (GET /uploads)
+func (_ Unimplemented) ListUploads(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StartUpload Start sending files to make a torrent of
+// (POST /uploads)
+func (_ Unimplemented) StartUpload(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CancelUpload Cancel an upload; everything it had sent is deleted
+// (DELETE /uploads/{id})
+func (_ Unimplemented) CancelUpload(w http.ResponseWriter, r *http.Request, id UploadId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UploadChunk One chunk of one file (at most 8 MB)
+// (PUT /uploads/{id}/files/{index})
+func (_ Unimplemented) UploadChunk(w http.ResponseWriter, r *http.Request, id UploadId, index int, params UploadChunkParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetVpn The VPN's state, and the addresses the world sees
 // (GET /vpn)
 func (_ Unimplemented) GetVpn(w http.ResponseWriter, r *http.Request, params GetVpnParams) {
@@ -2354,11 +2657,138 @@ func (siw *ServerInterfaceWrapper) GetAuthState(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// ListCreations operation middleware
+func (siw *ServerInterfaceWrapper) ListCreations(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCreations(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateTorrent operation middleware
+func (siw *ServerInterfaceWrapper) CreateTorrent(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateTorrent(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewCreation operation middleware
+func (siw *ServerInterfaceWrapper) PreviewCreation(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewCreation(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveCreation operation middleware
+func (siw *ServerInterfaceWrapper) RemoveCreation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CreationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveCreation(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadCreation operation middleware
+func (siw *ServerInterfaceWrapper) DownloadCreation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CreationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadCreation(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetEvents operation middleware
 func (siw *ServerInterfaceWrapper) GetEvents(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetEvents(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListFolder operation middleware
+func (siw *ServerInterfaceWrapper) ListFolder(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListFolderParams
+
+	// ------------- Optional query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListFolder(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3319,6 +3749,111 @@ func (siw *ServerInterfaceWrapper) GetTransfer(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// ListUploads operation middleware
+func (siw *ServerInterfaceWrapper) ListUploads(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListUploads(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartUpload operation middleware
+func (siw *ServerInterfaceWrapper) StartUpload(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartUpload(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelUpload operation middleware
+func (siw *ServerInterfaceWrapper) CancelUpload(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id UploadId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelUpload(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UploadChunk operation middleware
+func (siw *ServerInterfaceWrapper) UploadChunk(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id UploadId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "index" -------------
+	var index int
+
+	err = runtime.BindStyledParameterWithOptions("simple", "index", chi.URLParam(r, "index"), &index, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "index", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UploadChunkParams
+
+	// ------------- Required query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UploadChunk(w, r, id, index, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetVpn operation middleware
 func (siw *ServerInterfaceWrapper) GetVpn(w http.ResponseWriter, r *http.Request) {
 
@@ -3790,6 +4325,36 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/torrents/{hash}/file", wrapper.ExportTorrentFile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/folders", wrapper.ListFolder)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/creations/preview", wrapper.PreviewCreation)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/creations", wrapper.ListCreations)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/creations", wrapper.CreateTorrent)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/creations/{id}", wrapper.RemoveCreation)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/creations/{id}/torrent", wrapper.DownloadCreation)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/uploads", wrapper.ListUploads)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/uploads", wrapper.StartUpload)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/uploads/{id}", wrapper.CancelUpload)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/uploads/{id}/files/{index}", wrapper.UploadChunk)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/transfer", wrapper.GetTransfer)

@@ -94,6 +94,9 @@ var (
 	ErrUploadIncomplete = errors.New("not every file of the upload has arrived yet")
 	ErrChunkTooBig      = fmt.Errorf("a chunk is at most %d bytes", ChunkSize)
 	ErrChunkPastEnd     = errors.New("the chunk goes past the end of the file")
+	// ErrBadChunk is a chunk that didn't arrive as it said it would (cut
+	// short, or longer than its length).
+	ErrBadChunk = errors.New("the chunk didn't arrive whole")
 )
 
 // WrongOffsetError is a chunk sent for another place in the file than where
@@ -263,7 +266,7 @@ func (s *Service) UploadChunk(id string, index int, offset, n int64, r io.Reader
 		// the next try starts where this one did.
 		_ = os.Truncate(p, offset)
 		if written < n && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) {
-			err = fmt.Errorf("the chunk was cut short (%d of %d bytes)", written, n)
+			err = fmt.Errorf("%w: it was cut short (%d of %d bytes)", ErrBadChunk, written, n)
 		}
 		return offset, err
 	}
@@ -285,7 +288,7 @@ func writeAt(f *os.File, r io.Reader, offset, n int64) (int64, error) {
 	// More than said is an error too: the chunk wasn't what it claimed.
 	var one [1]byte
 	if m, _ := r.Read(one[:]); m > 0 {
-		return written, errors.New("the chunk is longer than its length says")
+		return written, fmt.Errorf("%w: it's longer than its length says", ErrBadChunk)
 	}
 	return written, f.Sync()
 }

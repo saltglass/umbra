@@ -31,6 +31,7 @@ security:
 
 tags:
   - name: auth
+  - name: create
   - name: me
   - name: settings
   - name: system
@@ -835,6 +836,8 @@ paths:
         - `torrent.finished`: `TorrentFinished`, when a download finishes
           while the stream is open (for the toast and the browser
           notification). Not sent for torrents that finished meanwhile.
+        - `creations`: an array of `Creation`, about once a second while
+          a torrent is being made, and once when that changes.
 
         A browser that falls behind is disconnected; it reconnects by itself
         and gets a fresh snapshot.
@@ -1318,6 +1321,253 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/EngineDown" }
 
+  /folders:
+    get:
+      tags: [create]
+      operationId: listFolder
+      summary: What's in a folder, for choosing what to share (Create torrent)
+      description: |
+        Only the download folder, the categories' folders and what's
+        inside them can be listed: with no `path`, the answer is those
+        folders themselves. Folders come first, then files with their
+        sizes. Hidden files and folders (names starting with a dot) and
+        links aren't listed: they can't be shared.
+      parameters:
+        - name: path
+          in: query
+          description: A full path inside one of the folders; empty lists the folders.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The folder's contents.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FolderListing" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /creations/preview:
+    post:
+      tags: [create]
+      operationId: previewCreation
+      summary: What a torrent would hold, for the dialog's summary
+      description: |
+        For a path on the server, or the total size of files about to be
+        uploaded: how many files, their size, and the pieces (with
+        Automatic, the piece size Umbra would choose). Nothing is read.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path: { type: string, description: "A file or folder on the server." }
+                size: { type: integer, format: int64, minimum: 0, description: "Instead of path: the upload's total size." }
+                pieceLength: { type: integer, format: int64, description: "Bytes; 0 or none is Automatic." }
+      responses:
+        "200":
+          description: The summary.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreationPreview" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /creations:
+    get:
+      tags: [create]
+      operationId: listCreations
+      summary: Torrents being made, and made (until dismissed or a restart)
+      description: |
+        Oldest first. While one is being made the live-update stream also
+        sends the list (`creations`) about once a second.
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Creation" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [create]
+      operationId: createTorrent
+      summary: Make a torrent
+      description: |
+        From a file or folder on the server (`path`, inside the download
+        folder or a category's folder) or a finished upload (`upload`,
+        whose files are then moved into place). Umbra reads every file
+        once, in the background, one torrent at a time; the answer is the
+        queued creation. With `seed`, the torrent is added to the list
+        when it's made and seeds from where its files are, without
+        reading them again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTorrent" }
+      responses:
+        "201":
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Creation" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/UploadNotFound" }
+        "409":
+          description: The upload isn't finished (not every file has arrived).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /creations/{id}:
+    delete:
+      tags: [create]
+      operationId: removeCreation
+      summary: Cancel a torrent being made, or dismiss a made one
+      description: |
+        Cancelling stops the reading within a moment and leaves nothing
+        behind. A made torrent that's seeding stays in the list of
+        torrents; only its entry here goes.
+      parameters:
+        - $ref: "#/components/parameters/CreationId"
+      responses:
+        "204":
+          description: Gone.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/CreationNotFound" }
+
+  /creations/{id}/torrent:
+    get:
+      tags: [create]
+      operationId: downloadCreation
+      summary: The made torrent's .torrent file
+      description: Downloads as "<name>.torrent".
+      parameters:
+        - $ref: "#/components/parameters/CreationId"
+      responses:
+        "200":
+          description: The .torrent file.
+          content:
+            application/x-bittorrent:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/CreationNotFound" }
+        "409":
+          description: It isn't made yet (or it failed).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /uploads:
+    get:
+      tags: [create]
+      operationId: listUploads
+      summary: Uploads under way, with how much of each file has arrived
+      description: |
+        To carry one on after a reload: choose the same files again
+        (matched by paths and sizes) and send each from its `received`.
+        An upload with nothing new for a day is deleted.
+      responses:
+        "200":
+          description: The list, oldest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Upload" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [create]
+      operationId: startUpload
+      summary: Start sending files to make a torrent of
+      description: |
+        The files go to the default download folder or a category's,
+        and stay there (Umbra seeds from them): one file alone, or
+        everything in one folder, named as the torrent will be. Refused
+        if that name is already taken there, if a name can't be used
+        (hidden files, `..`), or if the files would take the disk below
+        the space kept free (Settings → Downloads). Then send each file in
+        chunks (PUT /uploads/{id}/files/{index}) and make the torrent
+        (POST /creations with `upload`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StartUpload" }
+      responses:
+        "201":
+          description: Started.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /uploads/{id}:
+    delete:
+      tags: [create]
+      operationId: cancelUpload
+      summary: Cancel an upload; everything it had sent is deleted
+      parameters:
+        - $ref: "#/components/parameters/UploadId"
+      responses:
+        "204":
+          description: Cancelled.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/UploadNotFound" }
+
+  /uploads/{id}/files/{index}:
+    put:
+      tags: [create]
+      operationId: uploadChunk
+      summary: One chunk of one file (at most 8 MB)
+      description: |
+        The body is the chunk's bytes. It must start at `offset`, where
+        the file's data on the server ends; otherwise the answer is 409
+        with `received`, where the next chunk must start (a chunk whose
+        answer was lost is simply sent from there). A chunk that doesn't
+        arrive whole is dropped, all of it.
+      parameters:
+        - $ref: "#/components/parameters/UploadId"
+        - name: index
+          in: path
+          required: true
+          description: The file's place in the upload's list.
+          schema: { type: integer }
+        - name: offset
+          in: query
+          required: true
+          description: The byte of the file the chunk starts at.
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Taken.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChunkReceived" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/UploadNotFound" }
+        "409":
+          description: The chunk doesn't start where the file's data ends.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChunkReceived" }
+        "413":
+          description: The chunk is bigger than 8 MB.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   /transfer:
     get:
       tags: [transfer]
@@ -1374,10 +1624,32 @@ components:
       required: true
       description: A saved VPN's id (VpnProfile.id).
       schema: { type: string }
+    CreationId:
+      name: id
+      in: path
+      required: true
+      description: A torrent being made's id (Creation.id).
+      schema: { type: string }
+    UploadId:
+      name: id
+      in: path
+      required: true
+      description: An upload's id (Upload.id).
+      schema: { type: string }
 
   responses:
     VpnNotFound:
       description: No saved VPN has that id (removed meanwhile?).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    CreationNotFound:
+      description: No torrent being made has that id (dismissed, or Umbra restarted).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    UploadNotFound:
+      description: No upload has that id (cancelled, finished, or deleted after a day with nothing new).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -2561,3 +2833,142 @@ components:
           type: string
           description: The public IP peers see, when the VPN is connected.
         engineProblem: { $ref: "#/components/schemas/EngineProblem" }
+
+    FolderListing:
+      type: object
+      required: [entries]
+      properties:
+        path:
+          type: string
+          description: The folder listed; empty for the list of folders.
+        parent:
+          type: string
+          description: The folder above, while it's still one that can be listed; empty at the top.
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/FolderEntry" }
+
+    FolderEntry:
+      type: object
+      required: [name, path, folder]
+      properties:
+        name:
+          type: string
+          description: Its name; at the top, the folder's label ("Downloads", or a category's name).
+        path: { type: string }
+        folder: { type: boolean }
+        size:
+          type: integer
+          format: int64
+          description: A file's size in bytes.
+
+    CreationPreview:
+      type: object
+      required: [files, size, pieceLength, pieces]
+      properties:
+        name: { type: string, description: "The torrent's name (empty for an upload's size)." }
+        files: { type: integer }
+        size: { type: integer, format: int64 }
+        pieceLength: { type: integer, format: int64 }
+        pieces: { type: integer }
+
+    CreateTorrent:
+      type: object
+      properties:
+        path: { type: string, description: "A file or folder on the server." }
+        upload: { type: string, description: "Instead of path: a finished upload's id." }
+        trackers:
+          type: array
+          description: Tiers of tracker addresses (a blank line between tiers in the dialog).
+          items:
+            type: array
+            items: { type: string }
+        private: { type: boolean, description: "Keeps it off the DHT and peer exchange." }
+        comment: { type: string, maxLength: 2000 }
+        source: { type: string, maxLength: 200, description: "Some private trackers ask for this." }
+        pieceLength:
+          type: integer
+          format: int64
+          description: Bytes, a power of two from 16 KB to 64 MB; 0 or none is Automatic.
+        seed: { type: boolean, description: "Add it to the list, seeding, when it's made." }
+        category: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+
+    Creation:
+      type: object
+      required: [id, name, path, state, files, size, read, pieceLength, pieces, private, seeding, started]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        path: { type: string, description: "The file or folder shared." }
+        state:
+          type: string
+          enum: [queued, reading, done, failed]
+          description: queued waits for the one before it; reading works out the pieces.
+        files: { type: integer }
+        size: { type: integer, format: int64 }
+        read: { type: integer, format: int64, description: "Bytes read so far." }
+        pieceLength: { type: integer, format: int64 }
+        pieces: { type: integer }
+        private: { type: boolean }
+        error:
+          type: string
+          description: Why it failed, or (done) why it couldn't start seeding.
+        hash: { type: string, description: "The info hash, once made." }
+        seeding: { type: boolean, description: "It was added to the list." }
+        started: { type: string, format: date-time }
+
+    StartUpload:
+      type: object
+      required: [files]
+      properties:
+        category: { type: string, description: "Where the files will live: its folder; none is the default download folder." }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/UploadFile" }
+
+    UploadFile:
+      type: object
+      required: [path, size]
+      properties:
+        path:
+          type: string
+          description: Starting with the torrent's name ("Holiday/day1.jpg"), or one file alone ("notes.txt").
+        size: { type: integer, format: int64, minimum: 0 }
+
+    Upload:
+      type: object
+      required: [id, name, folder, path, files, size, received, complete, started, updated]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        category: { type: string }
+        folder: { type: string, description: "Where it will live." }
+        path: { type: string, description: "folder/name." }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/UploadFileStatus" }
+        size: { type: integer, format: int64 }
+        received: { type: integer, format: int64 }
+        complete: { type: boolean, description: "Every file is whole: it can be made into a torrent." }
+        started: { type: string, format: date-time }
+        updated: { type: string, format: date-time, description: "The last chunk; a day with nothing new deletes it." }
+
+    UploadFileStatus:
+      type: object
+      required: [path, size, received]
+      properties:
+        path: { type: string }
+        size: { type: integer, format: int64 }
+        received: { type: integer, format: int64 }
+
+    ChunkReceived:
+      type: object
+      required: [received]
+      properties:
+        received:
+          type: integer
+          format: int64
+          description: How much of the file has arrived; the next chunk starts here.

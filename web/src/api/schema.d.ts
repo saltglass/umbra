@@ -683,6 +683,8 @@ export interface paths {
          *     - `torrent.finished`: `TorrentFinished`, when a download finishes
          *       while the stream is open (for the toast and the browser
          *       notification). Not sent for torrents that finished meanwhile.
+         *     - `creations`: an array of `Creation`, about once a second while
+         *       a torrent is being made, and once when that changes.
          *
          *     A browser that falls behind is disconnected; it reconnects by itself
          *     and gets a fresh snapshot.
@@ -1050,6 +1052,199 @@ export interface paths {
          */
         get: operations["exportTorrentFile"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What's in a folder, for choosing what to share (Create torrent)
+         * @description Only the download folder, the categories' folders and what's
+         *     inside them can be listed: with no `path`, the answer is those
+         *     folders themselves. Folders come first, then files with their
+         *     sizes. Hidden files and folders (names starting with a dot) and
+         *     links aren't listed: they can't be shared.
+         */
+        get: operations["listFolder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creations/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a torrent would hold, for the dialog's summary
+         * @description For a path on the server, or the total size of files about to be
+         *     uploaded: how many files, their size, and the pieces (with
+         *     Automatic, the piece size Umbra would choose). Nothing is read.
+         */
+        post: operations["previewCreation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Torrents being made, and made (until dismissed or a restart)
+         * @description Oldest first. While one is being made the live-update stream also
+         *     sends the list (`creations`) about once a second.
+         */
+        get: operations["listCreations"];
+        put?: never;
+        /**
+         * Make a torrent
+         * @description From a file or folder on the server (`path`, inside the download
+         *     folder or a category's folder) or a finished upload (`upload`,
+         *     whose files are then moved into place). Umbra reads every file
+         *     once, in the background, one torrent at a time; the answer is the
+         *     queued creation. With `seed`, the torrent is added to the list
+         *     when it's made and seeds from where its files are, without
+         *     reading them again.
+         */
+        post: operations["createTorrent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a torrent being made, or dismiss a made one
+         * @description Cancelling stops the reading within a moment and leaves nothing
+         *     behind. A made torrent that's seeding stays in the list of
+         *     torrents; only its entry here goes.
+         */
+        delete: operations["removeCreation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creations/{id}/torrent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The made torrent's .torrent file
+         * @description Downloads as "<name>.torrent".
+         */
+        get: operations["downloadCreation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Uploads under way, with how much of each file has arrived
+         * @description To carry one on after a reload: choose the same files again
+         *     (matched by paths and sizes) and send each from its `received`.
+         *     An upload with nothing new for a day is deleted.
+         */
+        get: operations["listUploads"];
+        put?: never;
+        /**
+         * Start sending files to make a torrent of
+         * @description The files go to the default download folder or a category's,
+         *     and stay there (Umbra seeds from them): one file alone, or
+         *     everything in one folder, named as the torrent will be. Refused
+         *     if that name is already taken there, if a name can't be used
+         *     (hidden files, `..`), or if the files would take the disk below
+         *     the space kept free (Settings → Downloads). Then send each file in
+         *     chunks (PUT /uploads/{id}/files/{index}) and make the torrent
+         *     (POST /creations with `upload`).
+         */
+        post: operations["startUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uploads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel an upload; everything it had sent is deleted */
+        delete: operations["cancelUpload"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uploads/{id}/files/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * One chunk of one file (at most 8 MB)
+         * @description The body is the chunk's bytes. It must start at `offset`, where
+         *     the file's data on the server ends; otherwise the answer is 409
+         *     with `received`, where the next chunk must start (a chunk whose
+         *     answer was lost is simply sent from there). A chunk that doesn't
+         *     arrive whole is dropped, all of it.
+         */
+        put: operations["uploadChunk"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1820,10 +2015,157 @@ export interface components {
             vpnIp?: string;
             engineProblem?: components["schemas"]["EngineProblem"];
         };
+        FolderListing: {
+            /** @description The folder listed; empty for the list of folders. */
+            path?: string;
+            /** @description The folder above, while it's still one that can be listed; empty at the top. */
+            parent?: string;
+            entries: components["schemas"]["FolderEntry"][];
+        };
+        FolderEntry: {
+            /** @description Its name; at the top, the folder's label ("Downloads", or a category's name). */
+            name: string;
+            path: string;
+            folder: boolean;
+            /**
+             * Format: int64
+             * @description A file's size in bytes.
+             */
+            size?: number;
+        };
+        CreationPreview: {
+            /** @description The torrent's name (empty for an upload's size). */
+            name?: string;
+            files: number;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            pieceLength: number;
+            pieces: number;
+        };
+        CreateTorrent: {
+            /** @description A file or folder on the server. */
+            path?: string;
+            /** @description Instead of path: a finished upload's id. */
+            upload?: string;
+            /** @description Tiers of tracker addresses (a blank line between tiers in the dialog). */
+            trackers?: string[][];
+            /** @description Keeps it off the DHT and peer exchange. */
+            private?: boolean;
+            comment?: string;
+            /** @description Some private trackers ask for this. */
+            source?: string;
+            /**
+             * Format: int64
+             * @description Bytes, a power of two from 16 KB to 64 MB; 0 or none is Automatic.
+             */
+            pieceLength?: number;
+            /** @description Add it to the list, seeding, when it's made. */
+            seed?: boolean;
+            category?: string;
+            tags?: string[];
+        };
+        Creation: {
+            id: string;
+            name: string;
+            /** @description The file or folder shared. */
+            path: string;
+            /**
+             * @description queued waits for the one before it; reading works out the pieces.
+             * @enum {string}
+             */
+            state: "queued" | "reading" | "done" | "failed";
+            files: number;
+            /** Format: int64 */
+            size: number;
+            /**
+             * Format: int64
+             * @description Bytes read so far.
+             */
+            read: number;
+            /** Format: int64 */
+            pieceLength: number;
+            pieces: number;
+            private: boolean;
+            /** @description Why it failed, or (done) why it couldn't start seeding. */
+            error?: string;
+            /** @description The info hash, once made. */
+            hash?: string;
+            /** @description It was added to the list. */
+            seeding: boolean;
+            /** Format: date-time */
+            started: string;
+        };
+        StartUpload: {
+            /** @description Where the files will live: its folder; none is the default download folder. */
+            category?: string;
+            files: components["schemas"]["UploadFile"][];
+        };
+        UploadFile: {
+            /** @description Starting with the torrent's name ("Holiday/day1.jpg"), or one file alone ("notes.txt"). */
+            path: string;
+            /** Format: int64 */
+            size: number;
+        };
+        Upload: {
+            id: string;
+            name: string;
+            category?: string;
+            /** @description Where it will live. */
+            folder: string;
+            /** @description folder/name. */
+            path: string;
+            files: components["schemas"]["UploadFileStatus"][];
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            received: number;
+            /** @description Every file is whole: it can be made into a torrent. */
+            complete: boolean;
+            /** Format: date-time */
+            started: string;
+            /**
+             * Format: date-time
+             * @description The last chunk; a day with nothing new deletes it.
+             */
+            updated: string;
+        };
+        UploadFileStatus: {
+            path: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            received: number;
+        };
+        ChunkReceived: {
+            /**
+             * Format: int64
+             * @description How much of the file has arrived; the next chunk starts here.
+             */
+            received: number;
+        };
     };
     responses: {
         /** @description No saved VPN has that id (removed meanwhile?). */
         VpnNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description No torrent being made has that id (dismissed, or Umbra restarted). */
+        CreationNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description No upload has that id (cancelled, finished, or deleted after a day with nothing new). */
+        UploadNotFound: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1879,6 +2221,10 @@ export interface components {
         Hash: string;
         /** @description A saved VPN's id (VpnProfile.id). */
         VpnId: string;
+        /** @description A torrent being made's id (Creation.id). */
+        CreationId: string;
+        /** @description An upload's id (Upload.id). */
+        UploadId: string;
     };
     requestBodies: never;
     headers: never;
@@ -3625,6 +3971,307 @@ export interface operations {
                 };
             };
             503: components["responses"]["EngineDown"];
+        };
+    };
+    listFolder: {
+        parameters: {
+            query?: {
+                /** @description A full path inside one of the folders; empty lists the folders. */
+                path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The folder's contents. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderListing"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    previewCreation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description A file or folder on the server. */
+                    path?: string;
+                    /**
+                     * Format: int64
+                     * @description Instead of path: the upload's total size.
+                     */
+                    size?: number;
+                    /**
+                     * Format: int64
+                     * @description Bytes; 0 or none is Automatic.
+                     */
+                    pieceLength?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreationPreview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    listCreations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Creation"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createTorrent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTorrent"];
+            };
+        };
+        responses: {
+            /** @description Queued. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Creation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["UploadNotFound"];
+            /** @description The upload isn't finished (not every file has arrived). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    removeCreation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A torrent being made's id (Creation.id). */
+                id: components["parameters"]["CreationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CreationNotFound"];
+        };
+    };
+    downloadCreation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A torrent being made's id (Creation.id). */
+                id: components["parameters"]["CreationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The .torrent file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-bittorrent": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CreationNotFound"];
+            /** @description It isn't made yet (or it failed). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listUploads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Upload"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    startUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartUpload"];
+            };
+        };
+        responses: {
+            /** @description Started. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Upload"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    cancelUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description An upload's id (Upload.id). */
+                id: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["UploadNotFound"];
+        };
+    };
+    uploadChunk: {
+        parameters: {
+            query: {
+                /** @description The byte of the file the chunk starts at. */
+                offset: number;
+            };
+            header?: never;
+            path: {
+                /** @description An upload's id (Upload.id). */
+                id: components["parameters"]["UploadId"];
+                /** @description The file's place in the upload's list. */
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Taken. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChunkReceived"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["UploadNotFound"];
+            /** @description The chunk doesn't start where the file's data ends. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChunkReceived"];
+                };
+            };
+            /** @description The chunk is bigger than 8 MB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
         };
     };
     getTransfer: {

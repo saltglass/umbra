@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"sync"
 	"time"
@@ -23,6 +24,10 @@ type Feed struct {
 	broker   *events.Broker
 	wake     chan struct{}
 
+	// lastCreations is the list of torrents being made as last sent
+	// (JSON), so it's sent again only when it changes.
+	lastCreations string
+
 	mu   sync.Mutex
 	rev  int64
 	last map[string]gen.Torrent // the list as at rev, by hash
@@ -37,6 +42,10 @@ func NewFeed(t *torrents.Service, b *events.Broker) *Feed {
 		evs := []events.Event{{Type: events.Transfer, Data: toTransfer(t.Transfer())}}
 		if snap, err := f.Snapshot(); err == nil {
 			evs = append([]events.Event{{Type: events.TorrentsSnapshot, Data: snap}}, evs...)
+		}
+		// A page opened while a torrent is being made shows it at once.
+		if c := t.Creations(); len(c) > 0 {
+			evs = append(evs, events.Event{Type: events.Creations, Data: toCreations(c)})
 		}
 		return evs
 	})
@@ -69,8 +78,26 @@ func (f *Feed) Run(ctx context.Context) {
 		f.mu.Lock()
 		_ = f.stepLocked() // the engine isn't running: nothing to send
 		f.mu.Unlock()
+		f.sendCreations()
 		f.broker.Publish(events.Event{Type: events.Transfer, Data: toTransfer(f.torrents.Transfer())})
 	}
+}
+
+// PokeCreations sends the list of torrents being made now (after one is
+// added or removed), with the rest of the beat.
+func (f *Feed) PokeCreations() { f.Poke() }
+
+// sendCreations sends the list of torrents being made when it has changed
+// since it was last sent: about once a second while one is read (its
+// progress moves), and once when one finishes or goes. Only Run calls it.
+func (f *Feed) sendCreations() {
+	list := toCreations(f.torrents.Creations())
+	b, err := json.Marshal(list)
+	if err != nil || string(b) == f.lastCreations {
+		return
+	}
+	f.lastCreations = string(b)
+	f.broker.Publish(events.Event{Type: events.Creations, Data: list})
 }
 
 // current is every torrent now.

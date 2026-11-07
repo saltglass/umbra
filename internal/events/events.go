@@ -18,6 +18,7 @@ const (
 	TorrentsDelta    = "torrents.delta"
 	Transfer         = "transfer"
 	TorrentFinished  = "torrent.finished"
+	Creations        = "creations"
 )
 
 // Event is one update. Data is encoded as JSON.
