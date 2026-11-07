@@ -79,8 +79,8 @@ func Write(ctx context.Context, w io.Writer, db *store.Store, eng *engine.Engine
 		return err
 	}
 	if err := eng.Backup(func(name string, data []byte) error {
-		// The records come first: the manifest, which counts them, goes
-		// just before them.
+		// The manifest, which counts the records, goes just before them
+		// (after the .torrent files: see engine.Backup).
 		if name == engine.BackupRecords {
 			var recs []json.RawMessage
 			_ = json.Unmarshal(data, &recs)

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -32,8 +33,15 @@ const (
 )
 
 // Backup hands each of the engine's files for a backup to add, by its name
-// inside the backup: the records first, then the pieces, then the .torrent
-// files one at a time.
+// inside the backup: the .torrent files one at a time, then the records,
+// then the pieces.
+//
+// The records are noted under the engine's lock, but the .torrent files are
+// read after it's let go (a big library has thousands), so a torrent can be
+// removed in between. Its .torrent file is then gone, and so is it from the
+// backup: the records and pieces are written last, without any torrent whose
+// .torrent file couldn't be put in, so a restore never brings back a
+// torrent with its details but no .torrent file.
 func (e *Engine) Backup(add func(name string, data []byte) error) error {
 	e.mu.Lock()
 	if e.shut {
@@ -64,6 +72,25 @@ func (e *Engine) Backup(add func(name string, data []byte) error) error {
 	}
 	e.mu.Unlock()
 
+	gone := map[string]bool{}
+	for _, h := range hashes {
+		t, err := os.ReadFile(e.torrentPath(h))
+		if errors.Is(err, os.ErrNotExist) {
+			gone[h] = true // removed meanwhile
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := add(backupTorrents+h+".torrent", t); err != nil {
+			return err
+		}
+	}
+	recs = slices.DeleteFunc(recs, func(r record) bool { return gone[r.Hash] })
+	for h := range gone {
+		delete(pieces, h)
+	}
+
 	b, err := json.Marshal(recs)
 	if err != nil {
 		return err
@@ -74,22 +101,7 @@ func (e *Engine) Backup(add func(name string, data []byte) error) error {
 	if b, err = json.Marshal(pieces); err != nil {
 		return err
 	}
-	if err := add(BackupPieces, b); err != nil {
-		return err
-	}
-	for _, h := range hashes {
-		t, err := os.ReadFile(e.torrentPath(h))
-		if errors.Is(err, os.ErrNotExist) {
-			continue // removed meanwhile
-		}
-		if err != nil {
-			return err
-		}
-		if err := add(backupTorrents+h+".torrent", t); err != nil {
-			return err
-		}
-	}
-	return nil
+	return add(BackupPieces, b)
 }
 
 // Restore puts the engine's files from a backup into a data folder whose
