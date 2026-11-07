@@ -42,6 +42,47 @@ type AddRequest struct {
 	// WaitForFiles (magnet links only) fetches the details and then waits,
 	// unlisted and downloading nothing, for Confirm (see pending.go).
 	WaitForFiles bool
+	// Built is set for a torrent Umbra has just made from files in
+	// SavePath (torrents/create.go): each file as it was when its pieces
+	// were worked out. When every file is still the same (see FileStamp),
+	// its pieces are recorded as good and it seeds at once, rather than
+	// reading every file a second time; otherwise it's checked as usual.
+	Built []FileStamp
+}
+
+// FileStamp is one file of a torrent being made, as it was when its pieces
+// were worked out. Name is as the torrent names it (its own name first,
+// "/"-separated). A file with the same size and modified time is taken as
+// unchanged: reading it again is what this saves.
+type FileStamp struct {
+	Name    string
+	Size    int64
+	ModTime time.Time
+}
+
+// unchanged says every one of the torrent's files in folder is as stamps
+// say it was, and that stamps are its files.
+func unchanged(info *metainfo.Info, folder string, stamps []FileStamp) bool {
+	files := fileList(info)
+	if len(files) != len(stamps) {
+		return false
+	}
+	byName := make(map[string]FileStamp, len(stamps))
+	for _, s := range stamps {
+		byName[s.Name] = s
+	}
+	for _, f := range files {
+		s, ok := byName[f.Name]
+		p, in := inside(folder, f.Name)
+		if !ok || !in || s.Size != f.Size {
+			return false
+		}
+		st, err := os.Stat(p)
+		if err != nil || !st.Mode().IsRegular() || st.Size() != s.Size || !st.ModTime().Equal(s.ModTime) {
+			return false
+		}
+	}
+	return true
 }
 
 // ErrAlreadyAdded means the engine already has the torrent; Add returns its
@@ -131,13 +172,25 @@ func (e *Engine) Add(req AddRequest) (string, error) {
 	if !filepath.IsAbs(r.SavePath) {
 		return "", fmt.Errorf("%q isn't a full path", r.SavePath)
 	}
+	// A torrent just made from these very files has every piece good.
+	if info != nil && len(req.Built) > 0 && unchanged(info, r.SavePath, req.Built) {
+		ih := metainfo.NewHashFromHex(r.Hash)
+		for i := range info.NumPieces() {
+			if err := e.pc.Set(metainfo.PieceKey{InfoHash: ih, Index: i}, true); err != nil {
+				return "", fmt.Errorf("can't record the torrent's pieces: %w", err)
+			}
+		}
+	}
 	// Files already there (another client's, or this torrent's from before it
 	// was removed) are checked before anything downloads, where they are;
 	// unless the piece records already say every piece is good (removing a
 	// torrent forgets its pieces, so that's only so when they were kept on
-	// purpose, as the load test does).
-	onDisk := info != nil && hasFilesIn(info, r.SavePath) && !e.allPiecesGood(r.Hash, info)
-	if inc := e.settings().IncompleteFolder; !onDisk && inc != "" && filepath.IsAbs(inc) && filepath.Clean(inc) != filepath.Clean(r.SavePath) {
+	// purpose, as the load test does, or for a torrent just made).
+	good := info != nil && e.allPiecesGood(r.Hash, info)
+	onDisk := info != nil && hasFilesIn(info, r.SavePath) && !good
+	// A torrent with nothing to download stays where its files are: only
+	// downloads wait in the incomplete folder.
+	if inc := e.settings().IncompleteFolder; !onDisk && !good && inc != "" && filepath.IsAbs(inc) && filepath.Clean(inc) != filepath.Clean(r.SavePath) {
 		// Kept in the incomplete folder until it finishes (see finishMoves).
 		r.FinalPath, r.SavePath = r.SavePath, filepath.Clean(inc)
 	}

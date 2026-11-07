@@ -35,6 +35,9 @@ type AddRequest struct {
 	Priorities []engine.Priority
 	// Limits are its own share and speed limits; nil for the global ones.
 	Limits *engine.Limits
+	// built is set for a torrent Umbra has just made (create.go): its files
+	// as they were when read, so it seeds without reading them again.
+	built []engine.FileStamp
 }
 
 // Add checks a torrent to add and adds it. alreadyAdded says Umbra had it
@@ -65,6 +68,7 @@ func (s *Service) Add(req AddRequest) (hash string, alreadyAdded bool, err error
 	hash, err = e.Add(engine.AddRequest{
 		Magnet: req.Magnet, Torrent: req.Torrent, Category: req.Category, Tags: CleanTags(req.Tags),
 		SavePath: req.SavePath, Stopped: req.Stopped, Priorities: req.Priorities, Limits: req.Limits,
+		Built: req.built,
 	})
 	if errors.Is(err, engine.ErrAlreadyAdded) {
 		return hash, true, nil

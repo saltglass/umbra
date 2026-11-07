@@ -23,6 +23,14 @@ type Service struct {
 	// categoryMu keeps apps creating categories at the same moment from
 	// losing one (each saves the whole list).
 	categoryMu sync.Mutex
+	// creator makes torrents (create.go).
+	creator creator
+}
+
+// Close stops any torrent being made, then closes the engine.
+func (s *Service) Close() {
+	s.closeCreations()
+	s.Host.Close()
 }
 
 // NewService makes a Service. Nothing runs until Run.
