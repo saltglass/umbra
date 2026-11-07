@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -351,10 +352,16 @@ func inside(folder, name string) (string, bool) {
 	return p, true
 }
 
-// filesPresent reports whether every file of a finished torrent is on disk at
-// its full size, and names the first that isn't.
-func filesPresent(info *metainfo.Info, folder string) (bool, string) {
-	for _, f := range fileList(info) {
+// filesPresent reports whether every wanted file of a finished torrent is on
+// disk at its full size, and names the first that isn't. A skipped file
+// (prios, as in the record: nil means every file is wanted) is never looked
+// for: it may be absent, or partly there from the pieces it shares with a
+// wanted file.
+func filesPresent(info *metainfo.Info, folder string, prios []Priority) (bool, string) {
+	for i, f := range fileList(info) {
+		if i < len(prios) && prios[i] == PrioritySkip {
+			continue
+		}
 		p, ok := inside(folder, f.Name)
 		if !ok {
 			return false, f.Name
@@ -375,19 +382,22 @@ type fileCheck struct {
 	en     *entry
 	info   *metainfo.Info
 	folder string
+	prios  []Priority
 	ok     bool
 	name   string // the first file that isn't there
 }
 
 // fileChecksLocked notes which torrents' files to look for: finished ones
-// whose files aren't being checked or moved.
+// whose files aren't being checked or moved. A torrent that finished once but
+// was then given a file it hadn't downloaded is downloading again, and that
+// file isn't there yet, so it's left alone until it's done.
 func (e *Engine) fileChecksLocked() []fileCheck {
 	var out []fileCheck
 	for _, en := range e.ents {
-		if en.rec.Completed == nil || en.verifying || en.busy != "" || en.info == nil {
+		if en.rec.Completed == nil || !en.done() || en.verifying || en.busy != "" || en.info == nil {
 			continue
 		}
-		out = append(out, fileCheck{en: en, info: en.info, folder: en.rec.SavePath})
+		out = append(out, fileCheck{en: en, info: en.info, folder: en.rec.SavePath, prios: slices.Clone(en.rec.Priorities)})
 	}
 	return out
 }
@@ -395,7 +405,7 @@ func (e *Engine) fileChecksLocked() []fileCheck {
 func lookForFiles(checks []fileCheck) {
 	for i := range checks {
 		c := &checks[i]
-		c.ok, c.name = filesPresent(c.info, c.folder)
+		c.ok, c.name = filesPresent(c.info, c.folder, c.prios)
 	}
 }
 

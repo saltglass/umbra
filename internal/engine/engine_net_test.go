@@ -264,6 +264,67 @@ func TestFilesGoneMeansMissingFilesAndComingBackClearsIt(t *testing.T) {
 	}
 }
 
+// A torrent downloaded with a file skipped is finished without it. That file
+// may be absent (or partly there, from the pieces it shares), and the sweep
+// must not call the torrent "Files missing" for it. A wanted file gone still
+// counts.
+func TestASkippedFileGoneIsNotMissingFiles(t *testing.T) {
+	c := makeContent(t, "Skipped.2020", contentOpts{})
+	var prios []Priority
+	skip := -1
+	info, err := c.mi.UnmarshalInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, f := range fileList(&info) {
+		p := PriorityNormal
+		if strings.HasSuffix(f.Name, "/notes.txt") {
+			p, skip = PrioritySkip, i
+		}
+		prios = append(prios, p)
+	}
+	if skip < 0 {
+		t.Fatal("no notes.txt in the torrent")
+	}
+	e, _ := openEngine(t, &loopbackNet{}, engineOpts{})
+	hash, _ := e.Add(AddRequest{Torrent: c.torrent, Category: cat, SavePath: c.parent, Priorities: prios})
+	waitFor(t, e, hash, "being finished", 20*time.Second, func(s Status) bool { return s.Progress >= 1 })
+	if err := os.Remove(filepath.Join(c.root, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	e.sweepFiles()
+	if st := status(t, e, hash); !sharing(st.State) {
+		t.Fatalf("with the skipped file gone: %s", st.State)
+	}
+	// A skipped file partly there doesn't count either.
+	if err := os.WriteFile(filepath.Join(c.root, "notes.txt"), []byte("part"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.sweepFiles()
+	if st := status(t, e, hash); !sharing(st.State) {
+		t.Fatalf("with the skipped file partly there: %s", st.State)
+	}
+	// The same files, checked as at a restart (under the lock).
+	e.mu.Lock()
+	e.checkFilesLocked()
+	missing := e.ents[hash].missing
+	e.mu.Unlock()
+	if missing {
+		t.Fatal("at startup: marked missing for a skipped file")
+	}
+	// A wanted file gone is still missing.
+	file := filepath.Join(c.root, "movie.mkv")
+	saved, _ := os.ReadFile(file)
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	e.sweepFiles()
+	if st := status(t, e, hash); st.State != StateMissingFiles {
+		t.Fatalf("with a wanted file gone: %s", st.State)
+	}
+	_ = os.WriteFile(file, saved, 0o644)
+}
+
 // The sweep looks at files without the engine's lock, so a torrent can be
 // moved, checked or removed meanwhile. An answer about where its files used to
 // be must then be dropped, not mark it missing.
