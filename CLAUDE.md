@@ -16,7 +16,9 @@ replacement for qBittorrent.
   for real use 2026-11-03. **M7, a look of its own** (the Paper look,
   themable with fonts), done 2026-11-03 (docs/m7-plan.md). **M9, saved
   VPNs and switching when one is down**, done 2026-11-05
-  (docs/m9-plan.md). `PLAN.md` is the plan.
+  (docs/m9-plan.md). **M8, creating torrents with uploads**, built
+  2026-11-07 (docs/m8-plan.md); its check on a real server is still to
+  come. `PLAN.md` is the plan.
 - Dan's own instance (deployment, hosts, history of decisions) goes in the
   git-ignored `CLAUDE.local.md`. Nothing private goes in this file.
 
@@ -57,10 +59,11 @@ See PLAN.md for the milestone order. In short:
   a full web UI with live updates, the qBittorrent-compatible API, a
   WireGuard VPN with a kill switch (and opt-in port forwarding of a port
   set on the VPN provider's website), auth (local, OIDC, API key, bypass
-  list), email notifications, a watch folder and a backup made by hand. No
+  list), email notifications, a watch folder, a backup made by hand, and
+  creating torrents (from the server's files or an upload; M8). No
   import from qBittorrent: switching is by hand (README).
 - **Later:** asking the VPN provider for a port (NAT-PMP; design in
-  docs/m5-plan.md), RSS auto-download, creating torrents, sequential download,
+  docs/m5-plan.md), RSS auto-download, sequential download,
   multiple users.
 - **Non-goals:** searching indexers, managing media libraries, streaming or
   playback, UPnP/NAT-PMP on the user's router, auto-updating, Kubernetes
@@ -191,10 +194,17 @@ Built so far:
   config, the VPN plan and kill-switch states, the "what IP do peers see"
   check, the slow-mode schedule, the top bar's totals, fetching a
   .torrent from a web address through the engine's network (`fetch.go`), the
-  watch folder (`watch.go`, looked at every 5 seconds), and
+  watch folder (`watch.go`, looked at every 5 seconds), creating
+  torrents (M8: `create.go`, one at a time in the background, only from
+  the download and category folders; `folders.go`, the folder browser;
+  `upload.go`, resumable uploads in 8 MB chunks through a hidden staging
+  folder), and
   the rules both APIs share (`rules.go`: adding, moving, categories, a
   torrent's state)
-- `internal/api/feed.go`: the live torrent list (snapshot, then deltas)
+- `internal/api/feed.go`: the live torrent list (snapshot, then deltas;
+  a snapshot that takes a change sends it to every open stream first),
+  and the list of torrents being made (`creations`)
+- `internal/api/create.go`: `/folders`, `/creations`, `/uploads` (M8)
 - `internal/notify/`: Settings → Notifications' emails (M6): the SMTP
   sender (`mail.go`, through an `engine.Network`: the OS's, or loopback
   only in development; never the VPN) and the watcher that decides what
@@ -229,7 +239,9 @@ Built so far:
   opens one, for a screenshot). The main screen is `src/pages/TorrentsPage.tsx`, its pieces in
   `components/shell/`, `components/torrents/`, `components/detail/` and
   `components/dialogs/` (a torrent's and a category's Limits dialogs in
-  `LimitsDialog.tsx`); the live list in `hooks/feed.ts`. Settings,
+  `LimitsDialog.tsx`; Create torrent in `CreateDialog.tsx`, its uploads,
+  which outlive the dialog, in `hooks/creations.ts`); the live list in
+  `hooks/feed.ts`. Settings,
   Logs and Backup in `pages/settings/`, `pages/LogsPage.tsx` and
   `pages/BackupPage.tsx`, their rows and boxes
   in `components/settings/`. Below 768px wide the main screen draws

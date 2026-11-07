@@ -2,6 +2,29 @@
 
 What changed in each version of Umbra, newest first.
 
+## Unreleased
+
+- **Create torrents.** "Create torrent…" (beside Add) makes a `.torrent`
+  from a file or folder in the download or category folders, or from
+  one uploaded from your browser to one of them. Uploads go in 8 MB
+  pieces and carry on after a dropped connection, a reload or a restart.
+  Trackers, private, comment, source and piece size; "Download .torrent";
+  with "Start seeding" it's added to the list and seeds at once, without
+  reading the files again. See the README.
+- **API:** `GET /api/v1/folders`, `/api/v1/creations` and
+  `/api/v1/uploads`; the live-update stream also sends `creations`.
+- **Fixed: a torrent with an empty file inside a piece never finished.**
+  It stayed at "downloading" with every file on disk (the piece with the
+  empty file couldn't be read). Such torrents now check and seed.
+- **Fixed:** a finished torrent with files left out was called "Files
+  missing" and stopped when a left-out file wasn't there.
+- **Fixed:** a move that failed part way left the files split between
+  the two folders; the files already moved are now put back.
+- **Fixed:** a torrent removed while a backup was made stayed in the
+  backup without its `.torrent` file, and couldn't run once restored.
+- **Fixed:** opening the list in one browser could hide a change from
+  another browser already open until something else changed.
+
 ## 0.3.0 (2026-11-05)
 
 - **Saved VPNs.** Settings → VPN keeps several WireGuard files, each

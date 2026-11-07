@@ -5,6 +5,17 @@ Plan, 2026-11-03; tabled the same day. **Taken up again 2026-11-06**
 machine, so the files to share may be on the person's own computer.
 Size now **large**.
 
+**Built 2026-11-07**, steps 1 to 4 and the docs; step 5's check on a
+real server is still to come. Where the build differs from this plan:
+"Create torrent…" is in a menu beside Add on the desktop and a link in
+the Add dialog everywhere (the phone's Add button has no menu); the
+Add dialog's link is the phone's way in. The upload is started on the
+server before the dialog leaves the details, so a refusal (a name
+already taken, no room) shows there. A folder in a category's folder
+starts with that category for seeding. Building it found that anacrolix
+couldn't read a piece with an empty file inside it, so such torrents
+never finished; fixed in the patched copy (change 9).
+
 ## What it does
 
 Make a `.torrent` from a file or folder, either one Umbra can already see

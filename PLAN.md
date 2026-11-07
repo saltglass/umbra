@@ -124,10 +124,13 @@ See docs/m7-plan.md. The Paper look (Classic, a second look, was removed
 in 0.2.0), each person's accent, three fonts and corners in Settings → Appearance; new
 installs start light. Fonts bundled; every palette's contrast tested.
 
-### M8 · Creating torrents, with uploads (large) — started 2026-11-06
+### M8 · Creating torrents, with uploads (large) — built 2026-11-07
 See docs/m8-plan.md. Tabled 2026-11-03, taken up again with uploads from
 the browser (resumable, into the default or a category's folder) for an
-Umbra on another machine.
+Umbra on another machine. Built and tested 2026-11-07; the check on a
+real server (an upload through the public address, dropped part way)
+is still to come. Found on the way: anacrolix couldn't read a piece with
+an empty file inside it (the patch's change 9).
 
 ### M9 · Saved VPNs, and switching when one is down (medium) — done 2026-11-05
 See docs/m9-plan.md. Several WireGuard configs saved, each with its own
@@ -252,7 +255,7 @@ until the copy is verified.
 **Later:** asking the VPN provider for a port (NAT-PMP to the
 provider's gateway inside the tunnel, renewed before expiry, used as the
 listen port; never the local network; docs/m5-plan.md has the design), an IP blocklist (a list file the user points at; moved from
-M4 by Dan, 2026-10-30), RSS, creating torrents, renaming files inside a torrent, a
+M4 by Dan, 2026-10-30), RSS, renaming files inside a torrent, a
 statistics page, more languages. **Not at all:** piece map, search
 plugins, anonymous mode, speed graph.
 

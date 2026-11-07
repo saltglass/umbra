@@ -50,6 +50,9 @@ tested against a real qBittorrent's recorded traffic.
 - **Sign-in:** an account with a password, single sign-on with OpenID
   Connect (tested with Authentik), an API key, addresses that need no
   sign-in, and trusted reverse proxies.
+- **Creating torrents** from a file or folder on the server, or one
+  uploaded from your browser (an upload carries on after a dropped
+  connection); it seeds straight away, without reading the files twice.
 - **Email notifications**, a **watch folder** for `.torrent` and
   `.magnet` files, **backups** made with one button, and the **log** in
   the app.
@@ -162,6 +165,9 @@ Umbra under a path such as `/umbra`.
   can't claim another address.
 - **Don't add the proxy to "No sign-in needed from"**: every request
   through it comes from its address, so that would let everyone in.
+- **Uploads** (Create torrent) send up to 8 MB per request. nginx refuses
+  more than 1 MB unless told otherwise: set `client_max_body_size 10m;`
+  for Umbra. Traefik and Caddy need nothing.
 - **Live updates** use Server-Sent Events. Umbra asks proxies not to
   buffer them (`X-Accel-Buffering: no`, which nginx honours); Traefik and
   Caddy need nothing. If the list only updates when you reload the page,
@@ -326,6 +332,35 @@ being copied in is left until it's whole. It must be a folder of its
 own, not one torrents download into. In Docker, mount it into the
 container and give the path as mounted; Umbra needs to write there to
 rename files.
+
+## Creating torrents
+
+"Create torrent…" (the arrow beside Add, or the link in the Add dialog)
+makes a `.torrent` file to give to a tracker or a friend.
+
+- **What to share.** A file or folder on the server, chosen from the
+  download folder and the categories' folders (only those: Umbra won't
+  share anything else it can see), or one from this computer: drop or
+  choose a file or a folder, and pick the category whose folder it goes
+  to. Uploaded files stay there, since Umbra seeds from them; a name
+  that's already taken there is refused, never overwritten. Hidden
+  files (`.DS_Store` and the like) are left out.
+- **Uploads** go in pieces of 8 MB. If the connection drops, Umbra tries
+  again by itself; if the page is closed, choose the same files again to
+  carry on where it stopped. An upload that would take the disk below the
+  level Settings → Downloads keeps free is refused before it starts, and
+  one left unfinished for a day is deleted.
+- **The details:** trackers (a blank line between tiers), private (on
+  once there are trackers: peers then come only from them), a comment,
+  a source if your tracker asks for one, and the piece size under "Show
+  advanced" (Automatic suits nearly everything).
+- **Making it.** Umbra reads every file once, in the background, one
+  torrent at a time; the status bar shows how far it's got, and the
+  dialog can be closed. Then "Download .torrent". With "Start seeding"
+  the torrent is also added to the list, seeding from where its files
+  are, without reading them again. A file that changes while it's read
+  (a download still being written) stops it with a message, rather than
+  making a torrent of something that's no longer there.
 
 ## Email notifications
 
