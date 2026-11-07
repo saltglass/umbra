@@ -1,6 +1,6 @@
 diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/client-tracker-announcer.go b/client-tracker-announcer.go
---- a/client-tracker-announcer.go	2026-10-17 14:21:00
-+++ b/client-tracker-announcer.go	2026-10-31 20:27:31
+--- a/client-tracker-announcer.go	2026-11-02 14:41:13
++++ b/client-tracker-announcer.go	2026-11-03 14:10:53
 @@ -3,7 +3,6 @@
  import (
  	"cmp"
@@ -181,8 +181,8 @@ diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/client-tracker-announcer.
  
  func (cl *Client) startTrackerAnnouncer(u *url.URL, urlStr trackerAnnouncerKey) {
 diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/client.go b/client.go
---- a/client.go	2026-10-17 14:21:00
-+++ b/client.go	2026-10-30 14:53:09
+--- a/client.go	2026-11-02 14:41:13
++++ b/client.go	2026-11-03 14:10:53
 @@ -1770,6 +1770,8 @@
  	c.setPeerLoggers(cl.logger, cl.slogger)
  	c.setRW(connStatsReadWriter{nc, c})
@@ -193,8 +193,8 @@ diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/client.go b/client.go
  		log.Debug,
  		"inited with remoteAddr %v network %v outgoing %t",
 diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/peerconn.go b/peerconn.go
---- a/peerconn.go	2026-10-17 14:21:00
-+++ b/peerconn.go	2026-10-30 14:53:41
+--- a/peerconn.go	2026-11-02 14:41:13
++++ b/peerconn.go	2026-11-03 14:10:53
 @@ -25,8 +25,6 @@
  	"github.com/anacrolix/missinggo/v2/panicif"
  	"github.com/anacrolix/multiless"
@@ -301,9 +301,115 @@ diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/reannounce.go b/reannounc
 +	}
 +	d.updateTimer()
 +}
+diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/storage/file-torrent-io.go b/storage/file-torrent-io.go
+--- a/storage/file-torrent-io.go	2026-11-02 14:41:13
++++ b/storage/file-torrent-io.go	2026-11-07 09:25:02
+@@ -51,6 +51,11 @@
+ 	for i, e := range fst.fts.segmentLocater.LocateIter(
+ 		segments.Extent{off, int64(len(b))},
+ 	) {
++		if e.Length == 0 {
++			// An empty file inside the extent: nothing to read, and opening
++			// it can fail (an empty file can't be memory-mapped). Umbra.
++			continue
++		}
+ 		n1, err1 := fst.readFileAt(fst.fts.file(i), b[:e.Length], e.Start)
+ 		n += n1
+ 		b = b[n1:]
+@@ -79,6 +84,11 @@
+ 	for i, e := range fst.fts.segmentLocater.LocateIter(
+ 		segments.Extent{off, int64(len(p))},
+ 	) {
++		if e.Length == 0 {
++			// An empty file inside the extent: nothing to write (see ReadAt).
++			// Umbra.
++			continue
++		}
+ 		var f fileWriter
+ 		f, err = fst.fts.openForWrite(fst.fts.file(i))
+ 		if err != nil {
+diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/storage/file-zero-length_test.go b/storage/file-zero-length_test.go
+--- a/storage/file-zero-length_test.go	1969-12-31 19:00:00
++++ b/storage/file-zero-length_test.go	2026-11-07 09:24:50
+@@ -0,0 +1,75 @@
++package storage
++
++import (
++	"bytes"
++	"context"
++	"io"
++	"os"
++	"path/filepath"
++	"testing"
++
++	g "github.com/anacrolix/generics"
++
++	"github.com/anacrolix/torrent/metainfo"
++)
++
++// Umbra (PATCHES.md, change 9): a piece with an empty file inside it is read
++// and written whole. The default file io maps files into memory, and an
++// empty file can't be mapped, so the piece used to stop at the empty file:
++// it never checked as good, and the torrent never finished.
++func TestAPieceWithAnEmptyFileInsideIt(t *testing.T) {
++	dir := t.TempDir()
++	root := filepath.Join(dir, "T")
++	first, last := bytes.Repeat([]byte("a"), 10_000), bytes.Repeat([]byte("b"), 30_000)
++	for name, data := range map[string][]byte{"1.bin": first, "2.empty": nil, "3.bin": last} {
++		if err := os.MkdirAll(root, 0o755); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.WriteFile(filepath.Join(root, name), data, 0o644); err != nil {
++			t.Fatal(err)
++		}
++	}
++	info := metainfo.Info{PieceLength: 32 << 10}
++	if err := info.BuildFromFilePath(root); err != nil {
++		t.Fatal(err)
++	}
++	if len(info.Files) != 3 || info.Files[1].Length != 0 {
++		t.Fatalf("files %+v", info.Files)
++	}
++	cl := NewFileOpts(NewFileClientOpts{ClientBaseDir: dir})
++	defer cl.Close()
++	ts, err := cl.OpenTorrent(context.Background(), &info, metainfo.HashBytes(info.Pieces))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer ts.Close()
++
++	p := info.Piece(0)
++	got, err := io.ReadAll(io.NewSectionReader(ts.Piece(p), 0, p.Length()))
++	if err != nil || int64(len(got)) != p.Length() || !bytes.Equal(got, append(first, last[:p.Length()-10_000]...)) {
++		t.Fatalf("read %d of %d bytes: %v", len(got), p.Length(), err)
++	}
++
++	// Writing it, as a download does, into a folder with nothing yet, goes
++	// through the empty file too.
++	fresh := t.TempDir()
++	cl2 := NewFileOpts(NewFileClientOpts{ClientBaseDir: fresh, UsePartFiles: g.Some(false)}) // as Umbra has it
++	defer cl2.Close()
++	ts2, err := cl2.OpenTorrent(context.Background(), &info, metainfo.HashBytes(info.Pieces))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer ts2.Close()
++	n, err := ts2.Piece(p).WriteAt(got, 0)
++	if err != nil || int64(n) != p.Length() {
++		t.Fatalf("wrote %d of %d bytes: %v", n, p.Length(), err)
++	}
++	if err := ts2.Close(); err != nil {
++		t.Fatal(err)
++	}
++	one, _ := os.ReadFile(filepath.Join(fresh, "T", "1.bin"))
++	three, _ := os.ReadFile(filepath.Join(fresh, "T", "3.bin"))
++	if !bytes.Equal(one, first) || !bytes.Equal(three[:p.Length()-10_000], last[:p.Length()-10_000]) {
++		t.Errorf("written: %d bytes of 1.bin, %d of 3.bin", len(one), len(three))
++	}
++}
 diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent.go b/torrent.go
---- a/torrent.go	2026-10-17 14:21:00
-+++ b/torrent.go	2026-10-30 15:30:34
+--- a/torrent.go	2026-11-02 14:41:13
++++ b/torrent.go	2026-11-03 14:10:53
 @@ -75,6 +75,9 @@
  	connStats AllConnStats
  	counters  TorrentStatCounters
@@ -375,7 +481,7 @@ diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent.go b/torrent.go
  // Don't call this before the info is available.
 diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent_rate.go b/torrent_rate.go
 --- a/torrent_rate.go	1969-12-31 19:00:00
-+++ b/torrent_rate.go	2026-10-30 15:30:34
++++ b/torrent_rate.go	2026-11-03 14:10:53
 @@ -0,0 +1,87 @@
 +package torrent
 +
@@ -466,7 +572,7 @@ diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent_rate.go b/torrent
 +}
 diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent_rate_test.go b/torrent_rate_test.go
 --- a/torrent_rate_test.go	1969-12-31 19:00:00
-+++ b/torrent_rate_test.go	2026-10-30 14:56:49
++++ b/torrent_rate_test.go	2026-11-03 14:10:53
 @@ -0,0 +1,142 @@
 +package torrent
 +
@@ -612,7 +718,7 @@ diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent_rate_test.go b/to
 +}
 diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/tracker_lifecycle_test.go b/tracker_lifecycle_test.go
 --- a/tracker_lifecycle_test.go	1969-12-31 19:00:00
-+++ b/tracker_lifecycle_test.go	2026-10-31 19:56:45
++++ b/tracker_lifecycle_test.go	2026-11-03 14:10:53
 @@ -0,0 +1,330 @@
 +package torrent
 +

@@ -12,7 +12,7 @@ Decided with Dan 2026-10-28 (M2, option a): fix it here, test it
 extensively, and only then offer it upstream (ask Dan before sending
 anything). Not offered yet.
 
-## The changes (client-tracker-announcer.go, torrent.go, reannounce.go; 7: torrent_rate.go, client.go, peerconn.go; 8: client-tracker-announcer.go)
+## The changes (client-tracker-announcer.go, torrent.go, reannounce.go; 7: torrent_rate.go, client.go, peerconn.go; 8: client-tracker-announcer.go; 9: storage/file-torrent-io.go)
 
 1. **A torrent dropped and added again gets its tracker's peers.** The
    announce dispatcher remembered which Torrent to give announce results to
@@ -76,7 +76,19 @@ anything). Not offered yet.
    drop itself runs it, and that schedules the "stopped" announce. Found
    by Umbra's `TestVPNKillSwitch`, one run in about a hundred.
 
-## Tests (tracker_lifecycle_test.go; 7: torrent_rate_test.go)
+9. **A piece with an empty file inside it is read and written whole**
+   (2026-11-07, M8, Dan approved). The file storage reads and writes a
+   piece file by file, and an empty file between two others is one of
+   them. The default file io maps each file into memory, and an empty
+   file can't be mapped ("mapping file: invalid argument"), so the read
+   stopped there: the piece never checked as good, and the torrent
+   stayed at "downloading" for ever with every file on disk. Zero-length
+   parts are now skipped, reading and writing (there's nothing in them).
+   An empty file at the very start of a torrent was never a problem.
+   Found when a torrent Umbra had made, with an empty file, didn't pass
+   a recheck.
+
+## Tests (tracker_lifecycle_test.go; 7: torrent_rate_test.go; 9: storage/file-zero-length_test.go)
 
 Each fails on pristine v1.61.0 and passes here:
 `TestTrackerPeersReachTorrentReAddedAfterDrop`,
@@ -89,7 +101,8 @@ every time without the change, on a forgotten entry, so it passes on
 pristine v1.61.0, which never forgets one) (plus
 `TestReannounceWithNothingToDo`). Change 7: `TestTorrentDownloadRateLimiter`
 and `TestTorrentUploadRateLimiter` (on pristine v1.61.0 they don't build:
-`SetRateLimiters` isn't there); 10 runs each under `-race`, every one
+`SetRateLimiters` isn't there); change 9: `TestAPieceWithAnEmptyFileInsideIt`
+(pristine: "read 10000 of 32768 bytes: mapping file: invalid argument"); 10 runs each under `-race`, every one
 3.7–3.9 s limited against about 0.02 s for the torrent without a limit.
 
 Checked 2026-10-28: the five tests 30 times in a row under `-race`; the

@@ -430,8 +430,10 @@ spoofed headers. Never weaken auth to make something work.
   torrents get tracker peers, dropping a torrent doesn't stall other
   announces, `ModifyTrackers` works, `Reannounce()` exists, a data race is
   fixed, a dropped torrent that was garbage collected doesn't delay the
-  next one, each torrent can have rate limiters of its own, and a piece checked
-  after its torrent was dropped doesn't crash the process. Upgrading anacrolix means re-applying `umbra.patch` and its tests.
+  next one, each torrent can have rate limiters of its own, a piece checked
+  after its torrent was dropped doesn't crash the process, and a piece
+  with an empty file inside it is read and written whole (the default
+  file io memory-maps files, and an empty one can't be mapped). Upgrading anacrolix means re-applying `umbra.patch` and its tests.
   Not offered upstream yet: ask Dan first.
 - **Speed limits are shared per torrent** (`engine/share.go`, M4): each
   running torrent has its own limiters (the anacrolix patch's change 7),
