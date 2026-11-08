@@ -16,6 +16,10 @@ What changed in each version of Umbra, newest first.
 - **Fixed: a torrent with an empty file inside a piece never finished.**
   It stayed at "downloading" with every file on disk (the piece with the
   empty file couldn't be read). Such torrents now check and seed.
+- **Fixed: a torrent removed with its files kept their disk space**
+  until Umbra restarted (the files stayed open; on a network share they
+  showed up as hidden `.nfs` files). Paused and moved torrents no longer
+  keep their files open either.
 - **Fixed:** a finished torrent with files left out was called "Files
   missing" and stopped when a left-out file wasn't there.
 - **Fixed:** a move that failed part way left the files split between

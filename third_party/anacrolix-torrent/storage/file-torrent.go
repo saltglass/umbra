@@ -111,7 +111,15 @@ func (fts *fileTorrentImpl) Piece(p metainfo.Piece) PieceImpl {
 	}
 }
 
+// Umbra (PATCHES.md, change 10): closing a torrent lets go of the files its
+// io holds open. The default io maps each file into memory and keeps it
+// mapped for as long as the io lives; it used to live for ever, so a removed
+// torrent's deleted files kept their disk space until the process exited, and
+// every dropped (paused, moved, rechecked) torrent kept its file handles.
 func (fs *fileTorrentImpl) Close() error {
+	if c, ok := fs.io.(interface{ closeAll() }); ok {
+		c.closeAll()
+	}
 	return nil
 }
 

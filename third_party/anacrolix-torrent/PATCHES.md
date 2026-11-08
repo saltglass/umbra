@@ -12,7 +12,7 @@ Decided with Dan 2026-10-28 (M2, option a): fix it here, test it
 extensively, and only then offer it upstream (ask Dan before sending
 anything). Not offered yet.
 
-## The changes (client-tracker-announcer.go, torrent.go, reannounce.go; 7: torrent_rate.go, client.go, peerconn.go; 8: client-tracker-announcer.go; 9: storage/file-torrent-io.go)
+## The changes (client-tracker-announcer.go, torrent.go, reannounce.go; 7: torrent_rate.go, client.go, peerconn.go; 8: client-tracker-announcer.go; 9: storage/file-torrent-io.go; 10: storage/file-torrent.go, storage/file-io-mmap.go)
 
 1. **A torrent dropped and added again gets its tracker's peers.** The
    announce dispatcher remembered which Torrent to give announce results to
@@ -87,8 +87,19 @@ anything). Not offered yet.
    An empty file at the very start of a torrent was never a problem.
    Found when a torrent Umbra had made, with an empty file, didn't pass
    a recheck.
+10. **Closing a torrent lets go of its files** (2026-11-08, Dan approved).
+   The default file io maps each file into memory and keeps it mapped
+   and open for as long as the io lives, and its torrent's `Close` did
+   nothing, so that was for ever: a torrent removed with its files kept
+   their disk space until Umbra exited (on apps-qbit's network share, a
+   9.3 GB hidden `.nfs` file), and every torrent dropped to pause, move
+   or recheck kept its file handles. `Close` now drops the io's own
+   reference to each mapped file; it's unmapped and closed at once, or
+   when the last handle still reading it is done. A read after `Close`
+   (a late piece check, change 8) still works, and maps that file again
+   until the process exits, as before.
 
-## Tests (tracker_lifecycle_test.go; 7: torrent_rate_test.go; 9: storage/file-zero-length_test.go)
+## Tests (tracker_lifecycle_test.go; 7: torrent_rate_test.go; 9: storage/file-zero-length_test.go; 10: storage/file-close-releases_test.go)
 
 Each fails on pristine v1.61.0 and passes here:
 `TestTrackerPeersReachTorrentReAddedAfterDrop`,
@@ -102,7 +113,11 @@ pristine v1.61.0, which never forgets one) (plus
 `TestReannounceWithNothingToDo`). Change 7: `TestTorrentDownloadRateLimiter`
 and `TestTorrentUploadRateLimiter` (on pristine v1.61.0 they don't build:
 `SetRateLimiters` isn't there); change 9: `TestAPieceWithAnEmptyFileInsideIt`
-(pristine: "read 10000 of 32768 bytes: mapping file: invalid argument"); 10 runs each under `-race`, every one
+(pristine: "read 10000 of 32768 bytes: mapping file: invalid argument");
+change 10: `TestClosingATorrentLetsGoOfItsFiles` (pristine: "film.mkv
+still open after Close"), and Umbra's engine test
+`TestARemovedTorrentLetsGoOfItsDeletedFiles` (Linux only; pristine:
+"mapped: …/movie.mkv (deleted)"); 10 runs each under `-race`, every one
 3.7–3.9 s limited against about 0.02 s for the torrent without a limit.
 
 Checked 2026-10-28: the five tests 30 times in a row under `-race`; the

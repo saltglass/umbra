@@ -445,7 +445,9 @@ spoofed headers. Never weaken auth to make something work.
   next one, each torrent can have rate limiters of its own, a piece checked
   after its torrent was dropped doesn't crash the process, and a piece
   with an empty file inside it is read and written whole (the default
-  file io memory-maps files, and an empty one can't be mapped). Upgrading anacrolix means re-applying `umbra.patch` and its tests.
+  file io memory-maps files, and an empty one can't be mapped), and
+  closing a torrent unmaps its files (they stayed mapped for ever, so a
+  removed torrent's deleted files kept their disk space). Upgrading anacrolix means re-applying `umbra.patch` and its tests.
   Not offered upstream yet: ask Dan first.
 - **Speed limits are shared per torrent** (`engine/share.go`, M4): each
   running torrent has its own limiters (the anacrolix patch's change 7),

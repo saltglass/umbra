@@ -119,7 +119,7 @@ demo-reset:
 test: web-deps
     go test -race ./...
     cd third_party/anacrolix-torrent && go test -race . -run 'TestTrackerPeersReachTorrentReAddedAfterDrop|TestModifyTrackersStopsRemovedAndStartsNew|TestReannounce|TestDroppingATorrentDoesNotStallOtherAnnounces|TestReAddAfterTheDroppedTorrentWasCollected|TestTorrentDownloadRateLimiter|TestTorrentUploadRateLimiter|TestALatePieceCheckOfADroppedTorrentDoesNotPanic' -count=1
-    cd third_party/anacrolix-torrent && go test -race ./storage -run 'TestAPieceWithAnEmptyFileInsideIt' -count=1
+    cd third_party/anacrolix-torrent && go test -race ./storage -run 'TestAPieceWithAnEmptyFileInsideIt|TestClosingATorrentLetsGoOfItsFiles' -count=1
     cd web && npm test
 
 # Lint everything; must be clean before every commit

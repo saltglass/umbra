@@ -8,6 +8,7 @@ import (
 	"github.com/anacrolix/sync"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"sync/atomic"
 
@@ -66,6 +67,20 @@ func (me *mmapFileIo) close(name string) {
 		panicif.Err(v.close())
 		g.MustDelete(me.paths, name)
 	}
+}
+
+// closeAll drops the io's own reference to every file it has mapped (Umbra,
+// change 10): each is unmapped and closed now, or when the last handle still
+// reading it is done.
+func (me *mmapFileIo) closeAll() {
+	me.mu.Lock()
+	defer me.mu.Unlock()
+	for name, v := range me.paths {
+		if err := v.dec(); err != nil {
+			slog.Warn("closing a mapped file", "file", name, "err", err)
+		}
+	}
+	me.paths = nil
 }
 
 func (me *mmapFileIo) flush(name string, offset, nbytes int64) error {
