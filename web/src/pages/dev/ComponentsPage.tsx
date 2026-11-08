@@ -337,9 +337,11 @@ function Overlays() {
           ...keep,
           action: { label: "Undo", onClick: () => {} },
         });
+        // A long name with a button: the button stays on one line.
         toast("Download finished", {
           ...keep,
-          description: "Fedora-Workstation-Live-x86_64-43.iso",
+          description: "The.Odyssey.2026.IMAX.1080p.BluRay.DDP5.mkv · 8.7 GB",
+          action: { label: "Notify me", onClick: () => {} },
         });
         toast.error("Couldn't pause: the engine isn't running.", keep);
       }, 100);
