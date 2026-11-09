@@ -996,6 +996,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/torrents/{hash}/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a finished torrent's files (M10)
+         * @description A torrent of one file sends that file (with ranges, so it can
+         *     resume); a torrent of several sends "<name>.zip", made while it's
+         *     sent: files stored, not compressed, zip64 where needed, the
+         *     torrent's folder inside, skipped files left out. The zip's size is
+         *     known up front, but it has no ranges. Only once every file not
+         *     skipped is complete. Always an attachment, never shown as a page.
+         */
+        get: operations["downloadTorrentData"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/torrents/{hash}/files/{index}/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download one complete file of a torrent (M10)
+         * @description By its index in the torrent's file order, once all of it is
+         *     downloaded and checked. Ranges are supported, so a browser or a
+         *     download manager can carry on after a dropped connection. Always
+         *     an attachment, never shown as a page.
+         */
+        get: operations["downloadTorrentFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/torrents/{hash}/files": {
         parameters: {
             query?: never;
@@ -1380,6 +1428,8 @@ export interface components {
             apiKey: string;
             /** @description What apps that speak qBittorrent's API (Radarr, Sonarr, autobrr, ...) sign in with, with any username. It opens only that API (/api/v2), not this one or the web UI. */
             appPassword: string;
+            /** @description Torrents' finished files can be downloaded from the web page (on by default). */
+            fileDownloads: boolean;
         };
         SsoSettings: {
             enabled: boolean;
@@ -1458,6 +1508,8 @@ export interface components {
             bypassNetworks: string[];
             trustedProxies: string[];
             sessionDays: number;
+            /** @description Left out, it stays as it is. */
+            fileDownloads?: boolean;
         };
         DownloadsSettings: {
             /** @description Full path; empty means "downloads" in the data folder. */
@@ -1922,6 +1974,15 @@ export interface components {
         FileList: {
             files: components["schemas"]["TorrentFile"][];
         };
+        /** @description What a download would send. */
+        DownloadCheck: {
+            /** @description The file's name as it will be saved ("Album.zip", "film.mkv"). */
+            name: string;
+            /** Format: int64 */
+            size: number;
+            /** @description A zip, which can't resume after a dropped connection. */
+            zip: boolean;
+        };
         TorrentFile: {
             /** @description Its place in the torrent's file order (what priorities are set by). */
             index: number;
@@ -2166,6 +2227,24 @@ export interface components {
         };
         /** @description No upload has that id (cancelled, finished, or deleted after a day with nothing new). */
         UploadNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Downloading files is turned off in Settings → Security. */
+        DownloadsOff: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Not complete, being moved or checked, or its files are missing (the message says which). */
+        NotDownloadable: {
             headers: {
                 [name: string]: unknown;
             };
@@ -3845,6 +3924,93 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["TorrentNotFound"];
+            503: components["responses"]["EngineDown"];
+        };
+    };
+    downloadTorrentData: {
+        parameters: {
+            query?: {
+                /** @description Only check: everything a download would, without sending it. Answers what would come (200, DownloadCheck) or why not. */
+                check?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The torrent's info hash (40 hex characters). */
+                hash: components["parameters"]["Hash"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file, or the zip (or with check, what would come). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                    "application/json": components["schemas"]["DownloadCheck"];
+                };
+            };
+            /** @description Part of a single file (a range). */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["DownloadsOff"];
+            404: components["responses"]["TorrentNotFound"];
+            409: components["responses"]["NotDownloadable"];
+            503: components["responses"]["EngineDown"];
+        };
+    };
+    downloadTorrentFile: {
+        parameters: {
+            query?: {
+                /** @description Only check: everything a download would, without sending it. Answers what would come (200, DownloadCheck) or why not. */
+                check?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The torrent's info hash (40 hex characters). */
+                hash: components["parameters"]["Hash"];
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file (or with check, what would come). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                    "application/json": components["schemas"]["DownloadCheck"];
+                };
+            };
+            /** @description Part of it (a range). */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["DownloadsOff"];
+            /** @description No such torrent, or no file with that index. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: components["responses"]["NotDownloadable"];
             503: components["responses"]["EngineDown"];
         };
     };

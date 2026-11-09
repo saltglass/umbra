@@ -36,6 +36,10 @@ type Security struct {
 	// settings and off the network (Dan, 2026-10-30). Encrypted in the
 	// database, like the API key.
 	AppPassword string `json:"-"`
+	// FileDownloadsOff stops the web page handing out torrents' files
+	// (M10). Stored as the opposite so that settings saved before it
+	// existed, without it, read as on.
+	FileDownloadsOff bool `json:"fileDownloadsOff,omitempty"`
 }
 
 // storedSecurity is the database form: the API key replaced by its
@@ -53,6 +57,10 @@ type SecurityUpdate struct {
 	BypassNetworks    []string
 	TrustedProxies    []string
 	SessionDays       int
+	// FileDownloads, when set, turns downloading torrents' files from the
+	// web page on or off (left alone when nil, for callers that don't
+	// know it).
+	FileDownloads *bool
 	// SSOLinked says the account can sign in through single sign-on (the
 	// caller knows the accounts); password sign-in can only be turned off
 	// then.
@@ -110,6 +118,9 @@ func (s *Service) SaveSecurity(ctx context.Context, u SecurityUpdate) (Security,
 	next.BypassNetworks = bypass
 	next.TrustedProxies = proxies
 	next.SessionDays = u.SessionDays
+	if u.FileDownloads != nil {
+		next.FileDownloadsOff = !*u.FileDownloads
+	}
 	err := s.saveSecurityLocked(ctx, next)
 	s.mu.Unlock()
 	if err != nil {

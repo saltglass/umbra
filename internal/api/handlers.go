@@ -47,6 +47,7 @@ func (h *Handlers) PutSecuritySettings(w http.ResponseWriter, r *http.Request) {
 		BypassNetworks:    body.BypassNetworks,
 		TrustedProxies:    body.TrustedProxies,
 		SessionDays:       body.SessionDays,
+		FileDownloads:     body.FileDownloads,
 	})
 	if err != nil {
 		h.writeServiceError(w, r, err)
@@ -83,6 +84,7 @@ func toSecurity(s settings.Security) gen.SecuritySettings {
 		SessionDays:       s.SessionDays,
 		ApiKey:            s.APIKey,
 		AppPassword:       s.AppPassword,
+		FileDownloads:     !s.FileDownloadsOff,
 	}
 }
 

@@ -656,6 +656,16 @@ type Credentials struct {
 	Username string `json:"username"`
 }
 
+// DownloadCheck What a download would send.
+type DownloadCheck struct {
+	// Name The file's name as it will be saved ("Album.zip", "film.mkv").
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+
+	// Zip A zip, which can't resume after a dropped connection.
+	Zip bool `json:"zip"`
+}
+
 // DownloadsSettings defines model for DownloadsSettings.
 type DownloadsSettings struct {
 	Categories []Category `json:"categories"`
@@ -1035,6 +1045,9 @@ type SecuritySettings struct {
 	// BypassNetworks Addresses and networks that need no sign-in, in CIDR form.
 	BypassNetworks []string `json:"bypassNetworks"`
 
+	// FileDownloads Torrents' finished files can be downloaded from the web page (on by default).
+	FileDownloads bool `json:"fileDownloads"`
+
 	// LocalLoginEnabled Password sign-in. Can only be turned off while single sign-on is on and linked to the account.
 	LocalLoginEnabled bool `json:"localLoginEnabled"`
 
@@ -1048,7 +1061,10 @@ type SecuritySettings struct {
 // SecuritySettingsUpdate defines model for SecuritySettingsUpdate.
 type SecuritySettingsUpdate struct {
 	// BypassNetworks IP addresses or networks such as 192.168.1.0/24.
-	BypassNetworks    []string `json:"bypassNetworks"`
+	BypassNetworks []string `json:"bypassNetworks"`
+
+	// FileDownloads Left out, it stays as it is.
+	FileDownloads     *bool    `json:"fileDownloads,omitempty"`
 	LocalLoginEnabled bool     `json:"localLoginEnabled"`
 	SessionDays       int      `json:"sessionDays"`
 	TrustedProxies    []string `json:"trustedProxies"`
@@ -1566,8 +1582,14 @@ type VpnId = string
 // CreationNotFound defines model for CreationNotFound.
 type CreationNotFound = Error
 
+// DownloadsOff defines model for DownloadsOff.
+type DownloadsOff = Error
+
 // EngineDown defines model for EngineDown.
 type EngineDown = Error
+
+// NotDownloadable defines model for NotDownloadable.
+type NotDownloadable = Error
 
 // TorrentNotFound defines model for TorrentNotFound.
 type TorrentNotFound = Error
@@ -1648,6 +1670,18 @@ type DownloadLogsParams struct {
 // GetLogStreamParams defines parameters for GetLogStream.
 type GetLogStreamParams struct {
 	After *int64 `form:"after,omitempty" json:"after,omitempty"`
+}
+
+// DownloadTorrentDataParams defines parameters for DownloadTorrentData.
+type DownloadTorrentDataParams struct {
+	// Check Only check: everything a download would, without sending it. Answers what would come (200, DownloadCheck) or why not.
+	Check *bool `form:"check,omitempty" json:"check,omitempty"`
+}
+
+// DownloadTorrentFileParams defines parameters for DownloadTorrentFile.
+type DownloadTorrentFileParams struct {
+	// Check Only check: everything a download would, without sending it. Answers what would come (200, DownloadCheck) or why not.
+	Check *bool `form:"check,omitempty" json:"check,omitempty"`
 }
 
 // UploadChunkParams defines parameters for UploadChunk.
@@ -1937,6 +1971,9 @@ type ServerInterface interface {
 	// GetTorrent One torrent, as the list shows it
 	// (GET /torrents/{hash})
 	GetTorrent(w http.ResponseWriter, r *http.Request, hash Hash)
+	// DownloadTorrentData Download a finished torrent's files (M10)
+	// (GET /torrents/{hash}/data)
+	DownloadTorrentData(w http.ResponseWriter, r *http.Request, hash Hash, params DownloadTorrentDataParams)
 	// ExportTorrentFile The .torrent file, for "Export .torrent"
 	// (GET /torrents/{hash}/file)
 	ExportTorrentFile(w http.ResponseWriter, r *http.Request, hash Hash)
@@ -1946,6 +1983,9 @@ type ServerInterface interface {
 	// SetTorrentFilePriorities Set the priority of some of a torrent's files
 	// (PUT /torrents/{hash}/files)
 	SetTorrentFilePriorities(w http.ResponseWriter, r *http.Request, hash Hash)
+	// DownloadTorrentFile Download one complete file of a torrent (M10)
+	// (GET /torrents/{hash}/files/{index}/data)
+	DownloadTorrentFile(w http.ResponseWriter, r *http.Request, hash Hash, index int, params DownloadTorrentFileParams)
 	// GetTorrentLimits A torrent's own limits, and the ones in force
 	// (GET /torrents/{hash}/limits)
 	GetTorrentLimits(w http.ResponseWriter, r *http.Request, hash Hash)
@@ -2327,6 +2367,12 @@ func (_ Unimplemented) GetTorrent(w http.ResponseWriter, r *http.Request, hash H
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// DownloadTorrentData Download a finished torrent's files (M10)
+// (GET /torrents/{hash}/data)
+func (_ Unimplemented) DownloadTorrentData(w http.ResponseWriter, r *http.Request, hash Hash, params DownloadTorrentDataParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ExportTorrentFile The .torrent file, for "Export .torrent"
 // (GET /torrents/{hash}/file)
 func (_ Unimplemented) ExportTorrentFile(w http.ResponseWriter, r *http.Request, hash Hash) {
@@ -2342,6 +2388,12 @@ func (_ Unimplemented) GetTorrentFiles(w http.ResponseWriter, r *http.Request, h
 // SetTorrentFilePriorities Set the priority of some of a torrent's files
 // (PUT /torrents/{hash}/files)
 func (_ Unimplemented) SetTorrentFilePriorities(w http.ResponseWriter, r *http.Request, hash Hash) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DownloadTorrentFile Download one complete file of a torrent (M10)
+// (GET /torrents/{hash}/files/{index}/data)
+func (_ Unimplemented) DownloadTorrentFile(w http.ResponseWriter, r *http.Request, hash Hash, index int, params DownloadTorrentFileParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3501,6 +3553,48 @@ func (siw *ServerInterfaceWrapper) GetTorrent(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// DownloadTorrentData operation middleware
+func (siw *ServerInterfaceWrapper) DownloadTorrentData(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "hash" -------------
+	var hash Hash
+
+	err = runtime.BindStyledParameterWithOptions("simple", "hash", chi.URLParam(r, "hash"), &hash, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hash", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DownloadTorrentDataParams
+
+	// ------------- Optional query parameter "check" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "check", r.URL.Query(), &params.Check, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "check"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "check", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadTorrentData(w, r, hash, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ExportTorrentFile operation middleware
 func (siw *ServerInterfaceWrapper) ExportTorrentFile(w http.ResponseWriter, r *http.Request) {
 
@@ -3570,6 +3664,57 @@ func (siw *ServerInterfaceWrapper) SetTorrentFilePriorities(w http.ResponseWrite
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetTorrentFilePriorities(w, r, hash)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadTorrentFile operation middleware
+func (siw *ServerInterfaceWrapper) DownloadTorrentFile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "hash" -------------
+	var hash Hash
+
+	err = runtime.BindStyledParameterWithOptions("simple", "hash", chi.URLParam(r, "hash"), &hash, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hash", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "index" -------------
+	var index int
+
+	err = runtime.BindStyledParameterWithOptions("simple", "index", chi.URLParam(r, "index"), &index, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "index", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DownloadTorrentFileParams
+
+	// ------------- Optional query parameter "check" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "check", r.URL.Query(), &params.Check, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "check"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "check", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadTorrentFile(w, r, hash, index, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4313,6 +4458,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/torrents/{hash}/peers", wrapper.GetTorrentPeers)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/torrents/{hash}/data", wrapper.DownloadTorrentData)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/torrents/{hash}/files/{index}/data", wrapper.DownloadTorrentFile)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/torrents/{hash}/files", wrapper.GetTorrentFiles)

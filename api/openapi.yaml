@@ -1235,6 +1235,86 @@ paths:
         "404": { $ref: "#/components/responses/TorrentNotFound" }
         "503": { $ref: "#/components/responses/EngineDown" }
 
+  /torrents/{hash}/data:
+    get:
+      tags: [torrents]
+      operationId: downloadTorrentData
+      summary: Download a finished torrent's files (M10)
+      description: |
+        A torrent of one file sends that file (with ranges, so it can
+        resume); a torrent of several sends "<name>.zip", made while it's
+        sent: files stored, not compressed, zip64 where needed, the
+        torrent's folder inside, skipped files left out. The zip's size is
+        known up front, but it has no ranges. Only once every file not
+        skipped is complete. Always an attachment, never shown as a page.
+      parameters:
+        - $ref: "#/components/parameters/Hash"
+        - name: check
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: >-
+            Only check: everything a download would, without sending it.
+            Answers what would come (200, DownloadCheck) or why not.
+      responses:
+        "200":
+          description: The file, or the zip (or with check, what would come).
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadCheck" }
+        "206":
+          description: Part of a single file (a range).
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/DownloadsOff" }
+        "404": { $ref: "#/components/responses/TorrentNotFound" }
+        "409": { $ref: "#/components/responses/NotDownloadable" }
+        "503": { $ref: "#/components/responses/EngineDown" }
+
+  /torrents/{hash}/files/{index}/data:
+    get:
+      tags: [torrents]
+      operationId: downloadTorrentFile
+      summary: Download one complete file of a torrent (M10)
+      description: |
+        By its index in the torrent's file order, once all of it is
+        downloaded and checked. Ranges are supported, so a browser or a
+        download manager can carry on after a dropped connection. Always
+        an attachment, never shown as a page.
+      parameters:
+        - $ref: "#/components/parameters/Hash"
+        - name: index
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+        - name: check
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: >-
+            Only check: everything a download would, without sending it.
+            Answers what would come (200, DownloadCheck) or why not.
+      responses:
+        "200":
+          description: The file (or with check, what would come).
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadCheck" }
+        "206":
+          description: Part of it (a range).
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/DownloadsOff" }
+        "404":
+          description: No such torrent, or no file with that index.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409": { $ref: "#/components/responses/NotDownloadable" }
+        "503": { $ref: "#/components/responses/EngineDown" }
+
   /torrents/{hash}/files:
     get:
       tags: [torrents]
@@ -1653,6 +1733,18 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    DownloadsOff:
+      description: Downloading files is turned off in Settings → Security.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotDownloadable:
+      description: >-
+        Not complete, being moved or checked, or its files are missing
+        (the message says which).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     TorrentNotFound:
       description: Umbra has no torrent with that hash (removed meanwhile?).
       content:
@@ -1828,7 +1920,7 @@ components:
 
     SecuritySettings:
       type: object
-      required: [localLoginEnabled, bypassNetworks, trustedProxies, sessionDays, apiKey, appPassword]
+      required: [localLoginEnabled, bypassNetworks, trustedProxies, sessionDays, apiKey, appPassword, fileDownloads]
       properties:
         localLoginEnabled:
           type: boolean
@@ -1853,6 +1945,9 @@ components:
             What apps that speak qBittorrent's API (Radarr, Sonarr, autobrr,
             ...) sign in with, with any username. It opens only that API
             (/api/v2), not this one or the web UI.
+        fileDownloads:
+          type: boolean
+          description: Torrents' finished files can be downloaded from the web page (on by default).
 
     SsoSettings:
       type: object
@@ -1968,6 +2063,9 @@ components:
           type: integer
           minimum: 1
           maximum: 365
+        fileDownloads:
+          type: boolean
+          description: Left out, it stays as it is.
 
     DownloadsSettings:
       type: object
@@ -2696,6 +2794,21 @@ components:
         files:
           type: array
           items: { $ref: "#/components/schemas/TorrentFile" }
+
+    DownloadCheck:
+      type: object
+      description: What a download would send.
+      required: [name, size, zip]
+      properties:
+        name:
+          type: string
+          description: The file's name as it will be saved ("Album.zip", "film.mkv").
+        size:
+          type: integer
+          format: int64
+        zip:
+          type: boolean
+          description: A zip, which can't resume after a dropped connection.
 
     TorrentFile:
       type: object
