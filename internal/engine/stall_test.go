@@ -43,9 +43,25 @@ func TestStalledDownloadIsReconnected(t *testing.T) {
 		t.Error("the torrent was dropped instead of reconnected")
 	}
 
-	// A working seeder turns up; the download finishes.
+	// A working seeder turns up; the download finishes. It's offered again
+	// every half second, as a tracker would keep announcing it: on a busy
+	// machine anacrolix on loopback can lose a request from it too (see
+	// unstick), the safeguard then rightly closes that connection, and with
+	// no tracker here nothing else would hand the seeder back (Intel CI,
+	// 2026-11-05, and the Mac, 2026-11-09: stuck at 0 peers near 45%).
 	s := startSeeder(t, seederOpts{}, c)
-	tt.AddPeers([]torrent.PeerInfo{s.peerInfo()})
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			tt.AddPeers([]torrent.PeerInfo{s.peerInfo()})
+			select {
+			case <-stop:
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	}()
 	waitFor(t, e, hash, "finishing from the working seeder", 30*time.Second, func(s Status) bool { return s.Progress >= 1 })
 	sameFiles(t, cfg.Folder, c)
 }
