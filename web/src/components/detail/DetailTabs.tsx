@@ -5,6 +5,7 @@ import {
   CircleAlert,
   CircleCheck,
   Clock,
+  Download,
   File,
   Folder,
   Lock,
@@ -30,6 +31,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { download, fileDataHref, useFileDownloads } from "@/hooks/download";
 import {
   errorText,
   type FilePriority,
@@ -581,6 +583,7 @@ export function FilesTab({
   compact?: boolean;
 }) {
   const set = useSetFilePriorities(t.hash);
+  const downloads = useFileDownloads();
   const nodes = useMemo(() => tree(files ?? []), [files]);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   if (!files) return <p className="m-0 py-6 text-center text-fg-3">Loading…</p>;
@@ -668,6 +671,7 @@ export function FilesTab({
                   </span>
                 </div>
               </div>
+              {downloads && <FileDownload hash={t.hash} n={n} compact />}
               <div className="flex flex-none flex-col items-end">
                 <span className="text-[12.5px] font-mono tabular-nums">{bytes(f.size)}</span>
                 <PrioritySelect n={n} value={f.prio} onChange={setPriority} compact />
@@ -681,7 +685,7 @@ export function FilesTab({
 
   return (
     <MiniTable
-      cols="28px minmax(280px,1fr) 90px 120px 170px"
+      cols={`28px minmax(280px,1fr) 90px 120px 170px${downloads ? " 44px" : ""}`}
       head={[
         <span key="d" className="sr-only">
           Download
@@ -692,6 +696,13 @@ export function FilesTab({
         </span>,
         "Priority",
         "Progress",
+        ...(downloads
+          ? [
+              <span key="g" className="sr-only">
+                Save to this computer
+              </span>,
+            ]
+          : []),
       ]}
     >
       {rows.map((n) => {
@@ -753,6 +764,11 @@ export function FilesTab({
                 </span>
               </span>
             </Cell>
+            {downloads && (
+              <Cell className="flex justify-end overflow-visible px-1 text-clip">
+                <FileDownload hash={t.hash} n={n} />
+              </Cell>
+            )}
           </MiniRow>
         );
       })}
@@ -761,6 +777,27 @@ export function FilesTab({
 }
 
 /** A file's or folder's size, progress, ticks and priority, from its files. */
+/**
+ * A complete file's button to save it to this computer (M10); nothing for
+ * a folder or a file not all there yet.
+ */
+function FileDownload({ hash, n, compact }: { hash: string; n: Node; compact?: boolean }) {
+  const f = n.file;
+  if (!f || f.done < f.size) return compact ? <span className="w-11 flex-none" /> : null;
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label={`Save ${n.name} to this computer`}
+      title="Save to this computer"
+      onClick={() => void download(fileDataHref(hash, f.index))}
+      className={cn("flex-none", compact ? "size-11" : "size-7")}
+    >
+      <Download className="size-4" aria-hidden="true" />
+    </Button>
+  );
+}
+
 function summary(n: Node) {
   const fs = filesIn(n);
   const size = fs.reduce((s, f) => s + f.size, 0);

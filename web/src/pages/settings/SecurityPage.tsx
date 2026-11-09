@@ -64,7 +64,7 @@ const copy = async (text: string, what: string) => {
   }
 };
 
-/** Settings → Security: password, sign-in, single sign-on, API key, app password, bypass list, proxies. */
+/** Settings → Security: password, sign-in, single sign-on, API key, app password, saving files, bypass list, proxies. */
 export function SecurityPage() {
   const id = useIds(
     "current",
@@ -76,6 +76,7 @@ export function SecurityPage() {
     "proxies",
     "apikey",
     "apppassword",
+    "filedownloads",
   );
   const search = useSearch({ strict: false }) as SecuritySearch;
   const navigate = useNavigate();
@@ -91,6 +92,7 @@ export function SecurityPage() {
             bypassNetworks: v.bypassNetworks,
             trustedProxies: v.trustedProxies,
             sessionDays: v.sessionDays,
+            fileDownloads: v.fileDownloads,
           },
         }),
       ),
@@ -178,6 +180,21 @@ export function SecurityPage() {
         description="For Radarr, Sonarr, Prowlarr, autobrr, cross-seed and dashboards: choose qBittorrent in the app, enter Umbra's address, any username, and this password. It works only for them: it doesn't open the web UI or the API key's API."
       >
         <SecretRow id={id.apppassword} kind="appPassword" value={s?.appPassword} />
+      </Section>
+
+      <Section title="Files">
+        <Row
+          label="Save files to a computer"
+          help="Finished files can be saved from this page to the computer or phone you're using: one at a time from the Files tab, or a whole torrent (a zip, for one of several files). Only for someone signed in; never for the apps above."
+          htmlFor={id.filedownloads}
+        >
+          <Switch
+            id={id.filedownloads}
+            checked={s?.fileDownloads ?? true}
+            disabled={!s}
+            onCheckedChange={(on) => g.save({ fileDownloads: on })}
+          />
+        </Row>
       </Section>
 
       <Section

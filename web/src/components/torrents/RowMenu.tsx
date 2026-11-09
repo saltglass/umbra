@@ -6,6 +6,7 @@ import {
   ArrowUpToLine,
   CircleCheck,
   Copy,
+  Download,
   File,
   Folder,
   Gauge,
@@ -43,6 +44,7 @@ import {
   MenuShortcut,
 } from "@/components/ui/menu";
 import { useActions } from "@/hooks/actions";
+import { download, torrentDataHref, useFileDownloads } from "@/hooks/download";
 import { errorText, useTorrentAction } from "@/hooks/torrents";
 import type { Torrent } from "@/lib/torrents";
 import { urlBase } from "@/lib/utils";
@@ -152,6 +154,7 @@ function MenuItems({
   const run = (action: Parameters<typeof act.mutate>[0]["action"]) =>
     act.mutate({ action, hashes });
   const one = targets.length === 1 ? targets[0] : undefined;
+  const downloads = useFileDownloads();
 
   const copy = async (what: string, text: () => Promise<string> | string) => {
     try {
@@ -308,6 +311,27 @@ function MenuItems({
         <Upload aria-hidden="true" />
         Export .torrent
       </K.Item>
+      {downloads && (
+        <K.Item
+          onSelect={() => one && void download(torrentDataHref(one.hash))}
+          disabled={!one || !savable(one)}
+        >
+          <Download aria-hidden="true" />
+          Save to this computer
+        </K.Item>
+      )}
     </>
+  );
+}
+
+/**
+ * Whether a torrent's files can be saved to this computer (M10): all of
+ * it there (skipped files aside), and nothing being done to its files.
+ * The server checks again, and says why not.
+ */
+export function savable(t: Torrent) {
+  return (
+    t.progress >= 1 &&
+    !["checking", "moving", "fetchingDetails", "missingFiles", "error"].includes(t.state)
   );
 }
