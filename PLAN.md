@@ -139,6 +139,14 @@ use has been down for a set time, going round the list. Never outside the
 VPN. Deployed on Dan's server the same day: the old config upgraded with
 its forwarded port, and switching between two providers worked.
 
+### M10 · Saving files to your computer (medium) — built 2026-11-09
+See docs/m10-plan.md. A finished file, or a finished torrent as a zip
+(stored, its exact size known so the browser shows progress), downloaded
+from the web page. Signed in only, only the torrent's own complete
+files, never shown as a page. Single files resume; a zip can't. On by
+default, with a switch in Settings → Security. Built and tested
+2026-11-09; the check on a real server is still to come.
+
 ### Later (designed for, not built)
 RSS auto-download rules, sequential download, multiple
 users with roles, BitTorrent v2 hybrid torrents in the UI, asking the VPN

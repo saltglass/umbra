@@ -11,8 +11,17 @@ What changed in each version of Umbra, newest first.
   Trackers, private, comment, source and piece size; "Download .torrent";
   with "Start seeding" it's added to the list and seeds at once, without
   reading the files again. See the README.
+- **Save files to your computer.** A finished file from the Files tab
+  (it resumes after a dropped connection), or a whole torrent from its
+  menu: its one file, or a zip of its files, not compressed, its size
+  known from the start. Only signed in, only a torrent's own files,
+  always saved rather than opened. On to start with; Settings → Security
+  turns it off. See the README.
 - **API:** `GET /api/v1/folders`, `/api/v1/creations` and
   `/api/v1/uploads`; the live-update stream also sends `creations`.
+  `GET /api/v1/torrents/{hash}/data` and
+  `/api/v1/torrents/{hash}/files/{index}/data` (with `?check=true` to
+  ask first); Security settings gain `fileDownloads`.
 - **Fixed: a torrent with an empty file inside a piece never finished.**
   It stayed at "downloading" with every file on disk (the piece with the
   empty file couldn't be read). Such torrents now check and seed.

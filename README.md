@@ -53,6 +53,8 @@ tested against a real qBittorrent's recorded traffic.
 - **Creating torrents** from a file or folder on the server, or one
   uploaded from your browser (an upload carries on after a dropped
   connection); it seeds straight away, without reading the files twice.
+- **Saving files to your computer** from the web page: a finished file
+  (it resumes after a dropped connection), or a whole torrent as a zip.
 - **Email notifications**, a **watch folder** for `.torrent` and
   `.magnet` files, **backups** made with one button, and the **log** in
   the app.
@@ -168,6 +170,10 @@ Umbra under a path such as `/umbra`.
 - **Uploads** (Create torrent) send up to 8 MB per request. nginx refuses
   more than 1 MB unless told otherwise: set `client_max_body_size 10m;`
   for Umbra. Traefik and Caddy need nothing.
+- **Saving files to your computer** sends a file of many GB in one
+  request. Umbra puts no time limit on it, and neither do Traefik and
+  Caddy by default. nginx copies a big answer to its own disk first
+  (up to 1 GB); `proxy_max_temp_file_size 0;` for Umbra stops that.
 - **Live updates** use Server-Sent Events. Umbra asks proxies not to
   buffer them (`X-Accel-Buffering: no`, which nginx honours); Traefik and
   Caddy need nothing. If the list only updates when you reload the page,
@@ -361,6 +367,32 @@ makes a `.torrent` file to give to a tracker or a friend.
   are, without reading them again. A file that changes while it's read
   (a download still being written) stops it with a message, rather than
   making a torrent of something that's no longer there.
+
+## Saving files to your computer
+
+Umbra may be on another machine, or in a container you can't reach into.
+Its finished files can be saved from the web page to the computer or
+phone you're using, signed in as yourself.
+
+- **One file:** in the Files tab, the button at the end of a finished
+  file's row. The browser saves it under its own name, and if the
+  connection drops it can carry on where it stopped (the browser's
+  Downloads list offers to resume it).
+- **A whole torrent:** right-click it (on a phone, ⋯) and "Save to this
+  computer", once all of it is there. A torrent of one file is that
+  file; a torrent of several comes as a zip, with its folder inside and
+  skipped files left out. The zip isn't compressed (video doesn't
+  shrink), and the browser knows its size from the start, so it shows
+  the time left. A zip can't resume, though: if the connection drops, it
+  starts again. For a big one, the Files tab's one-at-a-time is safer.
+- **Only for you:** someone signed in, or the API key (`curl -H
+  "X-Api-Key: …" -OJ https://umbra.example/api/v1/torrents/<hash>/data`).
+  Never through the app password that Radarr and the others use, and
+  only a torrent's own files: nothing else on the server. Files are
+  always saved, never opened in the browser, and each download is in
+  the log (who and what).
+- **Off:** Settings → Security → "Save files to a computer" turns it off;
+  the buttons go, and the server refuses.
 
 ## Email notifications
 

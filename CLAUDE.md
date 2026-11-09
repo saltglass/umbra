@@ -18,7 +18,9 @@ replacement for qBittorrent.
   VPNs and switching when one is down**, done 2026-11-05
   (docs/m9-plan.md). **M8, creating torrents with uploads**, built
   2026-11-07 (docs/m8-plan.md); its check on a real server is still to
-  come. `PLAN.md` is the plan.
+  come. **M10, saving files to your computer** (a finished file, or a
+  torrent as a zip), built 2026-11-09 (docs/m10-plan.md); its check on a
+  real server is still to come. `PLAN.md` is the plan.
 - Dan's own instance (deployment, hosts, history of decisions) goes in the
   git-ignored `CLAUDE.local.md`. Nothing private goes in this file.
 
@@ -60,7 +62,8 @@ See PLAN.md for the milestone order. In short:
   WireGuard VPN with a kill switch (and opt-in port forwarding of a port
   set on the VPN provider's website), auth (local, OIDC, API key, bypass
   list), email notifications, a watch folder, a backup made by hand, and
-  creating torrents (from the server's files or an upload; M8). No
+  creating torrents (from the server's files or an upload; M8), and
+  saving finished files to the person's computer (M10). No
   import from qBittorrent: switching is by hand (README).
 - **Later:** asking the VPN provider for a port (NAT-PMP; design in
   docs/m5-plan.md), RSS auto-download, sequential download,
@@ -188,7 +191,9 @@ Built so far:
   `share.go` (each torrent's part of the speed limits), `goals.go` (a
   torrent's limits in force, from itself, its category or Settings →
   Seeding, and stopping at a seed goal), `space.go` (downloads wait
-  while they'd take their disk below the space kept free), `vpn*.go` (WireGuard
+  while they'd take their disk below the space kept free), `download.go`
+  (which file on disk a download may send, M10: by number, complete,
+  never through a link out of the folder), `vpn*.go` (WireGuard
   and kill switch), `load_test.go` (`just load`)
 - `internal/torrents/`: runs the engine for the server: settings → engine
   config, the VPN plan and kill-switch states, the "what IP do peers see"
@@ -205,6 +210,11 @@ Built so far:
   a snapshot that takes a change sends it to every open stream first),
   and the list of torrents being made (`creations`)
 - `internal/api/create.go`: `/folders`, `/creations`, `/uploads` (M8)
+- `internal/api/download.go`: saving files to the person's computer
+  (M10): one file with ranges, or a torrent as a zip; always an
+  attachment, never a page (`attachment`). `internal/zipstream/`: the
+  zip, made while it's sent, files stored, its exact size worked out
+  first (its test checks that against Go's archive/zip, past 4 GB)
 - `internal/notify/`: Settings → Notifications' emails (M6): the SMTP
   sender (`mail.go`, through an `engine.Network`: the OS's, or loopback
   only in development; never the VPN) and the watcher that decides what
@@ -240,7 +250,9 @@ Built so far:
   `components/shell/`, `components/torrents/`, `components/detail/` and
   `components/dialogs/` (a torrent's and a category's Limits dialogs in
   `LimitsDialog.tsx`; Create torrent in `CreateDialog.tsx`, its uploads,
-  which outlive the dialog, in `hooks/creations.ts`); the live list in
+  which outlive the dialog, in `hooks/creations.ts`; saving files to
+  this computer in `hooks/download.ts`, which asks the server first so a
+  refusal is a toast, not a page); the live list in
   `hooks/feed.ts`. Settings,
   Logs and Backup in `pages/settings/`, `pages/LogsPage.tsx` and
   `pages/BackupPage.tsx`, their rows and boxes
