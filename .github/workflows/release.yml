@@ -91,6 +91,11 @@ jobs:
               -o dist/pkg/umbra ./cmd/umbra
             tar -czf "dist/umbra-${VERSION}-linux-${arch}.tar.gz" -C dist/pkg .
           done
+          # The Mac app (umbra-macos) ships this one inside itself.
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath \
+            -ldflags "-s -w -X github.com/saltglass/umbra/internal/buildinfo.Version=${VERSION}" \
+            -o dist/pkg/umbra ./cmd/umbra
+          tar -czf "dist/umbra-${VERSION}-darwin-arm64.tar.gz" -C dist/pkg .
           (cd dist && sha256sum *.tar.gz > SHA256SUMS)
 
       - name: This version's notes from CHANGELOG.md

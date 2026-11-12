@@ -145,6 +145,12 @@ build: web-deps
     cd web && npm run build
     CGO_ENABLED=0 go build -trimpath -ldflags '{{ldflags}}' -o bin/umbra ./cmd/umbra
 
+# Build the macOS (Apple silicon) binary, with the web UI embedded, into
+# ./bin/umbra-darwin-arm64. The Mac app (umbra-macos) ships it as a helper.
+build-mac: web-deps
+    cd web && npm run build
+    GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags '{{ldflags}}' -o bin/umbra-darwin-arm64 ./cmd/umbra
+
 # Build the container image for amd64 and arm64 (checks both build; loads
 # nothing). `just image-local` builds and loads one for this machine.
 image:

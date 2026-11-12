@@ -138,6 +138,16 @@ Environment variables (everything else is set in the web app):
 | `UMBRA_SECRET_KEY` | generated in the data folder | Encrypts stored credentials; keep it safe |
 | `UMBRA_RESET_AUTH` | `false` | `true` turns password sign-in back on at startup |
 
+Four more exist for the Mac app (embedding Umbra as a helper process) and
+do nothing unless set; normal installs don't need them:
+
+| Variable | What it does |
+|---|---|
+| `UMBRA_LISTEN` | `host:port` to listen on, e.g. `127.0.0.1:0` (port 0 picks a free one). Unset: every interface on `UMBRA_PORT` |
+| `UMBRA_ADDR_FILE` | File Umbra writes its actual listening address to once it's up |
+| `UMBRA_LAUNCH_TOKEN` | Random token (32+ characters); a request with the `X-Umbra-Launch-Token` header is the owner, no sign-in. Only with a loopback `UMBRA_LISTEN` and only from loopback connections; never works on the qBittorrent API |
+| `UMBRA_EXIT_WITH_PARENT` | `true` shuts Umbra down cleanly when standard input closes (the app that started it has died) |
+
 Locked out? `umbra reset-auth` (in Docker: `docker exec umbra /umbra reset-auth`)
 turns password sign-in back on and prints a new password.
 

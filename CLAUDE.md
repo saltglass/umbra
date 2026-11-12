@@ -70,7 +70,9 @@ See PLAN.md for the milestone order. In short:
   multiple users.
 - **Non-goals:** searching indexers, managing media libraries, streaming or
   playback, UPnP/NAT-PMP on the user's router, auto-updating, Kubernetes
-  manifests, a desktop app, Postgres or any database besides SQLite.
+  manifests, Postgres or any database besides SQLite. The Mac app is a separate project
+  (`umbra-macos`: a native interface with this server inside it as a
+  helper process). No desktop interface lives in this repo.
 
 ## Stack
 
@@ -112,6 +114,8 @@ If one is missing or wrong, fix the Justfile and this list together.
 - `just fmt`: format all code
 - `just gen`: regenerate Go and TS code from `api/openapi.yaml`
 - `just build`: production binary with the UI embedded, in `bin/umbra`
+- `just build-mac`: the same for macOS on Apple silicon, in
+  `bin/umbra-darwin-arm64`
 - `just image` / `just image-local`: container image for amd64+arm64 /
   for this machine, loaded into Docker
 - `just load`: the engine's memory with 100 made-up seeding torrents, small
@@ -392,6 +396,14 @@ spoofed headers. Never weaken auth to make something work.
 
 - Env vars are bootstrap only: `UMBRA_DATA_DIR`, `UMBRA_PORT` (default
   **7979**), `UMBRA_URL_BASE`, `UMBRA_SECRET_KEY`, `UMBRA_RESET_AUTH`.
+- Four more exist for the Mac app and are off unless set:
+  `UMBRA_LISTEN` (host:port to listen on, e.g. `127.0.0.1:0` for a free
+  port; unset = every interface on `UMBRA_PORT`), `UMBRA_ADDR_FILE` (file
+  Umbra writes its real address to once up), `UMBRA_LAUNCH_TOKEN` (32+
+  chars; header `X-Umbra-Launch-Token` is the owner with no sign-in;
+  only with a loopback `UMBRA_LISTEN`, only from loopback connections,
+  never on the qBittorrent API, never logged) and
+  `UMBRA_EXIT_WITH_PARENT=true` (shut down cleanly when stdin closes).
 - The peer port (TCP+UDP) is a setting, separate from the web port.
 - Everything else lives in the database and is edited in the UI.
 - `GET /ping`: unauthenticated, no external calls, for healthchecks. The

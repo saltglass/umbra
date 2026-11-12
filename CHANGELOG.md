@@ -4,6 +4,13 @@ What changed in each version of Umbra, newest first.
 
 ## Unreleased
 
+- **For the Mac app.** Four opt-in environment variables let the native
+  Mac app (a separate project) run Umbra as a helper: `UMBRA_LISTEN`
+  (listen on e.g. `127.0.0.1:0`), `UMBRA_ADDR_FILE` (where to write the
+  address it got), `UMBRA_LAUNCH_TOKEN` (the app signs in with a token,
+  loopback only, never the qBittorrent API) and `UMBRA_EXIT_WITH_PARENT`
+  (quit when the app dies). Unset, nothing changes. Releases also
+  include a macOS (Apple silicon) binary, `umbra-<version>-darwin-arm64.tar.gz`.
 - **Create torrents.** "Create torrent…" (beside Add) makes a `.torrent`
   from a file or folder in the download or category folders, or from
   one uploaded from your browser to one of them. Uploads go in 8 MB
