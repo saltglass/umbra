@@ -17,6 +17,7 @@ import (
 const (
 	ApiKey  AuthStateVia = "apiKey"
 	Bypass  AuthStateVia = "bypass"
+	Launch  AuthStateVia = "launch"
 	Session AuthStateVia = "session"
 )
 
@@ -26,6 +27,8 @@ func (e AuthStateVia) Valid() bool {
 	case ApiKey:
 		return true
 	case Bypass:
+		return true
+	case Launch:
 		return true
 	case Session:
 		return true
@@ -528,11 +531,11 @@ type AuthState struct {
 	SsoEnabled bool  `json:"ssoEnabled"`
 	User       *User `json:"user,omitempty"`
 
-	// Via How this request got in, when authenticated.
+	// Via How this request got in, when authenticated. `launch` is the app that started Umbra as its helper (UMBRA_LAUNCH_TOKEN, sent in the X-Umbra-Launch-Token header over loopback); setupRequired is then false.
 	Via *AuthStateVia `json:"via,omitempty"`
 }
 
-// AuthStateVia How this request got in, when authenticated.
+// AuthStateVia How this request got in, when authenticated. `launch` is the app that started Umbra as its helper (UMBRA_LAUNCH_TOKEN, sent in the X-Umbra-Launch-Token header over loopback); setupRequired is then false.
 type AuthStateVia string
 
 // Category defines model for Category.

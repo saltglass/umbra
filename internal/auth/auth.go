@@ -1,5 +1,6 @@
 // Package auth decides who may use Umbra: local accounts with passwords,
-// single sign-on (sso.go), the API key, and the IP bypass list. It also
+// single sign-on (sso.go), the API key, the IP bypass list, and the
+// launch token of the app that started Umbra as its helper. It also
 // owns server-side sessions.
 //
 // The HTTP side (middleware, cookies, client IPs) is in middleware.go and
@@ -18,6 +19,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -89,6 +91,8 @@ type Service struct {
 	sso      ssoState
 	// appFailures paces the warning for wrong app passwords (app.go).
 	appFailures failureLog
+	// launchToken is UMBRA_LAUNCH_TOKEN, or nil (middleware.go).
+	launchToken atomic.Pointer[[]byte]
 }
 
 // New returns a Service.

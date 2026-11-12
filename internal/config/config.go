@@ -7,6 +7,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +17,9 @@ import (
 
 // DefaultPort is the web port used when UMBRA_PORT is not set.
 const DefaultPort = 7979
+
+// MinLaunchTokenLen is the shortest UMBRA_LAUNCH_TOKEN accepted.
+const MinLaunchTokenLen = 32
 
 // DBFileName is the SQLite database's file name inside the data folder.
 const DBFileName = "umbra.db"
@@ -39,6 +44,34 @@ type Config struct {
 	// exchange off (UMBRA_LOOPBACK_ONLY=true), so development never joins
 	// real swarms. `just dev` sets it.
 	LoopbackOnly bool
+
+	// The rest is for running Umbra as an app's private helper process.
+	// All are off unless set.
+
+	// Listen is the host:port to serve on (UMBRA_LISTEN), such as
+	// 127.0.0.1:0, where port 0 lets the system pick a free one. Empty:
+	// every interface on Port.
+	Listen string
+	// AddrFile receives the address really listened on, host:port, once
+	// the server is listening (UMBRA_ADDR_FILE).
+	AddrFile string
+	// LaunchToken lets a request sending it in X-Umbra-Launch-Token over
+	// loopback in as the owner (UMBRA_LAUNCH_TOKEN). Needs Listen on a
+	// loopback address.
+	LaunchToken string
+	// ExitWithParent shuts Umbra down when its standard input closes
+	// (UMBRA_EXIT_WITH_PARENT=true), so it ends with the app that started
+	// it.
+	ExitWithParent bool
+}
+
+// ListenAddr is the address to listen on: Listen, or every interface on
+// Port.
+func (c Config) ListenAddr() string {
+	if c.Listen != "" {
+		return c.Listen
+	}
+	return net.JoinHostPort("", strconv.Itoa(c.Port))
 }
 
 // DBPath is the SQLite database file.
@@ -58,6 +91,10 @@ func Parse(getenv func(string) string) (Config, error) {
 		Port:      DefaultPort,
 		DataDir:   getenv("UMBRA_DATA_DIR"),
 		SecretKey: getenv("UMBRA_SECRET_KEY"),
+		Listen:    strings.TrimSpace(getenv("UMBRA_LISTEN")),
+		AddrFile:  getenv("UMBRA_ADDR_FILE"),
+		// Not trimmed: the token is compared exactly as it is sent.
+		LaunchToken: getenv("UMBRA_LAUNCH_TOKEN"),
 	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = "data"
@@ -78,7 +115,24 @@ func Parse(getenv func(string) string) (Config, error) {
 	}
 	cfg.URLBase = base
 
-	for name, dst := range map[string]*bool{"UMBRA_RESET_AUTH": &cfg.ResetAuth, "UMBRA_LOOPBACK_ONLY": &cfg.LoopbackOnly} {
+	if cfg.Listen != "" {
+		if err := checkListen(cfg.Listen); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if cfg.LaunchToken != "" {
+		// Never put the token itself in these messages.
+		if len(cfg.LaunchToken) < MinLaunchTokenLen {
+			errs = append(errs, fmt.Errorf("UMBRA_LAUNCH_TOKEN must be at least %d characters", MinLaunchTokenLen))
+		}
+		if !loopbackListen(cfg.Listen) {
+			errs = append(errs, errors.New("UMBRA_LAUNCH_TOKEN needs UMBRA_LISTEN set to a loopback address, such as 127.0.0.1:0"))
+		}
+	}
+
+	for name, dst := range map[string]*bool{
+		"UMBRA_RESET_AUTH": &cfg.ResetAuth, "UMBRA_LOOPBACK_ONLY": &cfg.LoopbackOnly, "UMBRA_EXIT_WITH_PARENT": &cfg.ExitWithParent,
+	} {
 		switch v := strings.ToLower(strings.TrimSpace(getenv(name))); v {
 		case "", "0", "false", "no":
 		case "1", "true", "yes":
@@ -89,6 +143,32 @@ func Parse(getenv func(string) string) (Config, error) {
 	}
 
 	return cfg, errors.Join(errs...)
+}
+
+// checkListen accepts host:port, the host optional, the port 0 to 65535.
+func checkListen(listen string) error {
+	_, port, err := net.SplitHostPort(listen)
+	if err == nil {
+		var n int
+		if n, err = strconv.Atoi(port); err == nil && (n < 0 || n > 65535) {
+			err = errors.New("port out of range")
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("UMBRA_LISTEN must be host:port, such as 127.0.0.1:0 (port 0 picks a free one), got %q", listen)
+	}
+	return nil
+}
+
+// loopbackListen reports whether listen is a loopback IP address and a
+// port (not a host name, which could resolve elsewhere).
+func loopbackListen(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
 }
 
 // normalizeURLBase turns "umbra", "/umbra" and "/umbra/" into "/umbra", and

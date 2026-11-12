@@ -65,3 +65,82 @@ func TestEveryProblemReported(t *testing.T) {
 		}
 	}
 }
+
+// The helper-process settings are all off unless set.
+func TestHelperSettingsOffByDefault(t *testing.T) {
+	cfg, err := Parse(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen != "" || cfg.AddrFile != "" || cfg.LaunchToken != "" || cfg.ExitWithParent {
+		t.Errorf("defaults = %+v", cfg)
+	}
+	if got := cfg.ListenAddr(); got != ":7979" {
+		t.Errorf("ListenAddr = %q, want :7979", got)
+	}
+	cfg.Port = 8000
+	if got := cfg.ListenAddr(); got != ":8000" {
+		t.Errorf("ListenAddr = %q, want :8000", got)
+	}
+}
+
+const goodToken = "0123456789abcdef0123456789abcdef"
+
+func TestHelperSettings(t *testing.T) {
+	cfg, err := Parse(env(map[string]string{
+		"UMBRA_LISTEN":           " 127.0.0.1:0 ",
+		"UMBRA_ADDR_FILE":        "/run/umbra/addr",
+		"UMBRA_LAUNCH_TOKEN":     goodToken,
+		"UMBRA_EXIT_WITH_PARENT": "yes",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen != "127.0.0.1:0" || cfg.ListenAddr() != "127.0.0.1:0" || cfg.AddrFile != "/run/umbra/addr" ||
+		cfg.LaunchToken != goodToken || !cfg.ExitWithParent {
+		t.Errorf("parsed = %+v", cfg)
+	}
+	for _, ok := range []string{"127.0.0.1:7979", "[::1]:0", ":0", "0.0.0.0:65535", "localhost:8080"} {
+		if _, err := Parse(env(map[string]string{"UMBRA_LISTEN": ok})); err != nil {
+			t.Errorf("UMBRA_LISTEN=%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"127.0.0.1", "7979", "127.0.0.1:x", "127.0.0.1:65536", "127.0.0.1:-1", "::1:80"} {
+		if _, err := Parse(env(map[string]string{"UMBRA_LISTEN": bad})); err == nil || !strings.Contains(err.Error(), "UMBRA_LISTEN") {
+			t.Errorf("UMBRA_LISTEN=%q: want an error, got %v", bad, err)
+		}
+	}
+	if _, err := Parse(env(map[string]string{"UMBRA_EXIT_WITH_PARENT": "sometimes"})); err == nil || !strings.Contains(err.Error(), "UMBRA_EXIT_WITH_PARENT") {
+		t.Errorf("bad UMBRA_EXIT_WITH_PARENT: %v", err)
+	}
+	for _, off := range []string{"", "0", "false", "no"} {
+		if cfg, err := Parse(env(map[string]string{"UMBRA_EXIT_WITH_PARENT": off})); err != nil || cfg.ExitWithParent {
+			t.Errorf("UMBRA_EXIT_WITH_PARENT=%q: %v %v", off, cfg.ExitWithParent, err)
+		}
+	}
+}
+
+// Umbra refuses to start with a launch token it can't keep to loopback, or
+// one too short to be safe, and never says what the token was.
+func TestLaunchTokenNeedsLoopbackAndLength(t *testing.T) {
+	for _, loopback := range []string{"127.0.0.1:0", "127.0.0.5:7979", "[::1]:0", "[::ffff:127.0.0.1]:0"} {
+		if _, err := Parse(env(map[string]string{"UMBRA_LISTEN": loopback, "UMBRA_LAUNCH_TOKEN": goodToken})); err != nil {
+			t.Errorf("UMBRA_LISTEN=%q: %v", loopback, err)
+		}
+	}
+	for _, listen := range []string{"", ":0", "0.0.0.0:0", "[::]:0", "192.168.1.5:0", "localhost:0"} {
+		_, err := Parse(env(map[string]string{"UMBRA_LISTEN": listen, "UMBRA_LAUNCH_TOKEN": goodToken}))
+		if err == nil || !strings.Contains(err.Error(), "UMBRA_LAUNCH_TOKEN needs UMBRA_LISTEN") {
+			t.Errorf("UMBRA_LISTEN=%q: want refusal, got %v", listen, err)
+		} else if strings.Contains(err.Error(), goodToken) {
+			t.Errorf("the error shows the token: %v", err)
+		}
+	}
+	short := goodToken[:31]
+	_, err := Parse(env(map[string]string{"UMBRA_LISTEN": "127.0.0.1:0", "UMBRA_LAUNCH_TOKEN": short}))
+	if err == nil || !strings.Contains(err.Error(), "at least 32") {
+		t.Errorf("short token: %v", err)
+	} else if strings.Contains(err.Error(), short) {
+		t.Errorf("the error shows the token: %v", err)
+	}
+}

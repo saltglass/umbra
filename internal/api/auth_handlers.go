@@ -23,6 +23,11 @@ func (h *Handlers) GetAuthState(w http.ResponseWriter, r *http.Request) {
 		SsoEnabled:        h.Settings.SSO().Ready(),
 	}
 	if id := auth.Info(r.Context()).Identity; id != nil {
+		if id.Via == auth.ViaLaunch {
+			// The app that started Umbra is its owner, account or not:
+			// never send it to the create-account form.
+			out.SetupRequired = false
+		}
 		out.Authenticated = true
 		via := gen.AuthStateVia(id.Via)
 		out.Via = &via
@@ -95,7 +100,7 @@ func (h *Handlers) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	id := auth.Info(r.Context()).Identity
 	if id.User == nil {
 		writeError(w, http.StatusBadRequest, "no_account",
-			"You're signed in through the bypass list or the API key, which has no password to change.", nil)
+			"You're signed in through the bypass list, the API key or the app that started Umbra, which has no password to change.", nil)
 		return
 	}
 	var body gen.ChangePasswordJSONRequestBody

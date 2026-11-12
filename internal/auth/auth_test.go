@@ -410,3 +410,103 @@ func TestPruneSessions(t *testing.T) {
 		}
 	})
 }
+
+func TestIdentifyLaunchToken(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store) {
+		f := newFixture(t, db)
+		const launch = "launch-token-0123456789abcdef0123456789"
+		session := f.setup(t)
+		apiKey := f.settings.Security().APIKey
+		f.saveSecurity(t, func(u *settings.SecurityUpdate) {
+			u.TrustedProxies = []string{"172.16.0.2", "127.0.0.2"}
+			u.BypassNetworks = []string{"192.168.1.0/24", "127.0.0.0/8"}
+		})
+		withToken := func(remote, token string) *http.Request {
+			r := newReq(remote)
+			r.Header.Set(LaunchTokenHeader, token)
+			return r
+		}
+
+		t.Run("ignored while no token is set", func(t *testing.T) {
+			// As before the feature: the header changes nothing, so the
+			// bypass list still applies and a session still counts.
+			if ri := probe(t, f, withToken("127.0.0.1:1", launch)); ri.Identity == nil || ri.Identity.Via != ViaBypass {
+				t.Errorf("got %+v", ri)
+			}
+			r := withToken("203.0.113.9:1", launch)
+			r.AddCookie(&http.Cookie{Name: SessionCookie, Value: session})
+			if ri := probe(t, f, r); ri.Identity == nil || ri.Identity.Via != ViaSession {
+				t.Errorf("got %+v", ri)
+			}
+		})
+
+		f.auth.SetLaunchToken(launch)
+		t.Run("right token over loopback is the owner", func(t *testing.T) {
+			for _, remote := range []string{"127.0.0.1:50000", "[::1]:50000"} {
+				ri := probe(t, f, withToken(remote, launch))
+				if ri.Identity == nil || ri.Identity.Via != ViaLaunch || ri.Identity.User != nil {
+					t.Errorf("%s: got %+v", remote, ri)
+				}
+			}
+		})
+		t.Run("it comes before the API key", func(t *testing.T) {
+			r := withToken("127.0.0.1:1", launch)
+			r.Header.Set("X-Api-Key", apiKey)
+			if ri := probe(t, f, r); ri.Identity == nil || ri.Identity.Via != ViaLaunch {
+				t.Errorf("got %+v", ri)
+			}
+		})
+		t.Run("wrong token lets nothing in, not even the bypass list", func(t *testing.T) {
+			for _, bad := range []string{"wrong", launch + "x", launch[:len(launch)-1], strings.ToUpper(launch)} {
+				r := withToken("127.0.0.1:1", bad)
+				r.AddCookie(&http.Cookie{Name: SessionCookie, Value: session})
+				r.Header.Set("X-Api-Key", apiKey)
+				if ri := probe(t, f, r); ri.Identity != nil {
+					t.Errorf("%q: got %+v", bad, ri.Identity)
+				}
+			}
+		})
+		t.Run("no token: as before", func(t *testing.T) {
+			if ri := probe(t, f, newReq("203.0.113.9:1")); ri.Identity != nil {
+				t.Errorf("got %+v", ri.Identity)
+			}
+			if ri := probe(t, f, newReq("127.0.0.1:1")); ri.Identity == nil || ri.Identity.Via != ViaBypass {
+				t.Errorf("got %+v", ri)
+			}
+			r := newReq("127.0.0.1:1")
+			r.Header.Set("X-Api-Key", apiKey)
+			if ri := probe(t, f, r); ri.Identity == nil || ri.Identity.Via != ViaAPIKey {
+				t.Errorf("got %+v", ri)
+			}
+		})
+		t.Run("refused from beyond loopback", func(t *testing.T) {
+			for _, remote := range []string{"192.168.1.50:1", "203.0.113.9:1", "[2001:db8::1]:1"} {
+				if ri := probe(t, f, withToken(remote, launch)); ri.Identity != nil {
+					t.Errorf("%s: got %+v", remote, ri.Identity)
+				}
+			}
+		})
+		t.Run("X-Forwarded-For can't claim loopback", func(t *testing.T) {
+			for _, remote := range []string{"203.0.113.9:1", "172.16.0.2:1"} { // the second is a trusted proxy
+				r := withToken(remote, launch)
+				r.Header.Set("X-Forwarded-For", "127.0.0.1")
+				if ri := probe(t, f, r); ri.Identity != nil {
+					t.Errorf("%s: got %+v", remote, ri.Identity)
+				}
+			}
+		})
+		t.Run("a trusted proxy on loopback forwarding an outsider is refused", func(t *testing.T) {
+			r := withToken("127.0.0.2:1", launch)
+			r.Header.Set("X-Forwarded-For", "203.0.113.9")
+			if ri := probe(t, f, r); ri.Identity != nil {
+				t.Errorf("got %+v", ri.Identity)
+			}
+		})
+		t.Run("turned off again", func(t *testing.T) {
+			f.auth.SetLaunchToken("")
+			if ri := probe(t, f, withToken("203.0.113.9:1", launch)); ri.Identity != nil {
+				t.Errorf("got %+v", ri.Identity)
+			}
+		})
+	})
+}

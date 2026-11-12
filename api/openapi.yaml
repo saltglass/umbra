@@ -1792,8 +1792,12 @@ components:
         authenticated: { type: boolean }
         via:
           type: string
-          enum: [session, apiKey, bypass]
-          description: How this request got in, when authenticated.
+          enum: [session, apiKey, bypass, launch]
+          description: >-
+            How this request got in, when authenticated. `launch` is the app
+            that started Umbra as its helper (UMBRA_LAUNCH_TOKEN, sent in the
+            X-Umbra-Launch-Token header over loopback); setupRequired is then
+            false.
         user: { $ref: "#/components/schemas/User" }
         localLoginEnabled: { type: boolean }
         ssoEnabled:

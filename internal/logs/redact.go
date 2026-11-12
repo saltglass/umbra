@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Hiding secrets from log lines, before they are written anywhere. Code
@@ -13,6 +14,37 @@ import (
 
 // Hidden replaces a secret.
 const Hidden = "[hidden]"
+
+// knownSecrets are exact values to hide wherever they appear, registered
+// with HideValue (the launch token, for one).
+var knownSecrets struct {
+	sync.RWMutex
+	values []string
+}
+
+// minHiddenLen keeps HideValue from hiding short, common text.
+const minHiddenLen = 8
+
+// HideValue makes every later log line hide value wherever it appears.
+// It is for secrets known at startup; values shorter than 8 characters
+// are ignored, so a typo can't blank out ordinary words.
+func HideValue(value string) {
+	if len(value) < minHiddenLen {
+		return
+	}
+	knownSecrets.Lock()
+	defer knownSecrets.Unlock()
+	knownSecrets.values = append(knownSecrets.values, value)
+}
+
+func hideKnown(s string) string {
+	knownSecrets.RLock()
+	defer knownSecrets.RUnlock()
+	for _, v := range knownSecrets.values {
+		s = strings.ReplaceAll(s, v, Hidden)
+	}
+	return s
+}
 
 // sensitiveKeys are attribute names (or parts of them) whose values are
 // always secret.
@@ -82,6 +114,7 @@ func redactText(s string) string {
 	if s == "" {
 		return s
 	}
+	s = hideKnown(s)
 	s = magnetPattern.ReplaceAllStringFunc(s, redactMagnet)
 	s = urlPattern.ReplaceAllStringFunc(s, redactURL)
 	s = wgKeyPattern.ReplaceAllString(s, "${1}${2}"+Hidden)

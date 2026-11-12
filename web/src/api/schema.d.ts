@@ -1336,10 +1336,10 @@ export interface components {
             setupRequired: boolean;
             authenticated: boolean;
             /**
-             * @description How this request got in, when authenticated.
+             * @description How this request got in, when authenticated. `launch` is the app that started Umbra as its helper (UMBRA_LAUNCH_TOKEN, sent in the X-Umbra-Launch-Token header over loopback); setupRequired is then false.
              * @enum {string}
              */
-            via?: "session" | "apiKey" | "bypass";
+            via?: "session" | "apiKey" | "bypass" | "launch";
             user?: components["schemas"]["User"];
             localLoginEnabled: boolean;
             /** @description Single sign-on is on; show "Sign in with SSO". */

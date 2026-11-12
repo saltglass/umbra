@@ -37,6 +37,8 @@ type env struct {
 	mailer *fakeMailer
 	// prefs is the preferences store, for writing what an older version saved.
 	prefs *prefs.Service
+	// auth is the auth service, for setting a launch token (launch_test.go).
+	auth *auth.Service
 }
 
 func newEnv(t *testing.T) *env {
@@ -81,7 +83,7 @@ func newEnv(t *testing.T) *env {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	jar, _ := cookiejar.New(nil)
-	return &env{srv: srv, settings: st, browser: &http.Client{Jar: jar}, logs: logBuf, logger: logger, mailer: mailer, prefs: preferences}
+	return &env{srv: srv, settings: st, browser: &http.Client{Jar: jar}, logs: logBuf, logger: logger, mailer: mailer, prefs: preferences, auth: a}
 }
 
 // do sends a request as the browser (with its cookies) and decodes a JSON

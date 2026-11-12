@@ -166,3 +166,34 @@ func TestSecretsAreHidden(t *testing.T) {
 		}
 	}
 }
+
+// A value registered with HideValue is hidden wherever it turns up.
+func TestHideValue(t *testing.T) {
+	const token = "launch-token-0123456789abcdef0123456789"
+	HideValue(token)
+	HideValue("short") // too short to hide: ordinary words stay
+	var out bytes.Buffer
+	log, b := newLogger(&out)
+	log.Info("request for /api/v1/" + token)
+	log.Warn("http request", "path", "/api/v1/x"+token+"y", "client", "127.0.0.1")
+	log.With("header", token).Error("failed", "error", fmt.Errorf("bad header %q", token))
+
+	var kept strings.Builder
+	for _, e := range b.Find(Query{}).Entries {
+		kept.WriteString(e.Message)
+		for _, a := range e.Attrs {
+			kept.WriteString(" " + a.Key + "=" + a.Value)
+		}
+	}
+	for name, text := range map[string]string{"the buffer": kept.String(), "the output": out.String()} {
+		if strings.Contains(text, token) || strings.Contains(text, "0123456789abcdef0123456789") {
+			t.Errorf("%s has the token:\n%s", name, text)
+		}
+		if !strings.Contains(text, Hidden) || !strings.Contains(text, "client=127.0.0.1") {
+			t.Errorf("%s:\n%s", name, text)
+		}
+	}
+	if got := redactText("a short note"); got != "a short note" {
+		t.Errorf("short values were hidden: %q", got)
+	}
+}

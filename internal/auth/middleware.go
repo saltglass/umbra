@@ -21,10 +21,16 @@ const (
 	ViaSession Via = "session"
 	ViaAPIKey  Via = "apiKey"
 	ViaBypass  Via = "bypass"
+	// ViaLaunch is the app that started Umbra as its helper, by the
+	// launch token (UMBRA_LAUNCH_TOKEN) over loopback.
+	ViaLaunch Via = "launch"
 )
 
-// Identity is who made a request. User is nil for the API key and the
-// bypass list, which aren't tied to an account.
+// LaunchTokenHeader carries the launch token.
+const LaunchTokenHeader = "X-Umbra-Launch-Token" // #nosec G101 -- a header name, not a credential
+
+// Identity is who made a request. User is nil for the API key, the bypass
+// list and the launch token, which aren't tied to an account.
 type Identity struct {
 	Via  Via
 	User *User
@@ -58,8 +64,10 @@ func Info(ctx context.Context) RequestInfo {
 // Identify works out who is making each request and stores it in the
 // request context. It never rejects anything; handlers or Require do.
 //
-// Order: API key (X-Api-Key header or apikey query parameter), then the
-// session cookie, then the bypass list.
+// Order: the launch token (when one is set), then the API key (X-Api-Key
+// header or apikey query parameter), then the session cookie, then the
+// bypass list. A launch token that is sent but not accepted lets nothing
+// else in either.
 func (s *Service) Identify(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sec := s.settings.Security()
@@ -69,7 +77,17 @@ func (s *Service) Identify(next http.Handler) http.Handler {
 			HTTPS:    IsHTTPS(r, trusted),
 		}
 
-		if key := apiKeyFrom(r); key != "" {
+		// Without a launch token set, the header is ignored entirely.
+		launch := ""
+		if s.launchToken.Load() != nil {
+			launch = r.Header.Get(LaunchTokenHeader)
+		}
+
+		if launch != "" {
+			if s.launchAccepted(r, ri, launch) {
+				ri.Identity = &Identity{Via: ViaLaunch}
+			}
+		} else if key := apiKeyFrom(r); key != "" {
 			if sec.APIKey != "" && subtle.ConstantTimeCompare([]byte(key), []byte(sec.APIKey)) == 1 {
 				ri.Identity = &Identity{Via: ViaAPIKey}
 			} else {
@@ -90,12 +108,37 @@ func (s *Service) Identify(next http.Handler) http.Handler {
 			}
 		}
 
-		if ri.Identity == nil && !ri.BadAPIKey && inAny(ri.ClientIP, settings.Prefixes(sec.BypassNetworks)) {
+		if ri.Identity == nil && !ri.BadAPIKey && launch == "" && inAny(ri.ClientIP, settings.Prefixes(sec.BypassNetworks)) {
 			ri.Identity = &Identity{Via: ViaBypass}
 		}
 
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, ri)))
 	})
+}
+
+// SetLaunchToken lets requests sending token in X-Umbra-Launch-Token, over
+// a loopback connection, in as the owner (UMBRA_LAUNCH_TOKEN). Empty
+// leaves it off. config.Parse checks the token's length and that Umbra
+// listens on loopback only.
+func (s *Service) SetLaunchToken(token string) {
+	if token == "" {
+		s.launchToken.Store(nil)
+		return
+	}
+	b := []byte(token)
+	s.launchToken.Store(&b)
+}
+
+// launchAccepted checks a sent launch token. Only the connection's own
+// address counts, never X-Forwarded-For, even from a trusted proxy; and
+// if a trusted proxy on loopback says the request came from elsewhere, it
+// is refused too.
+func (s *Service) launchAccepted(r *http.Request, ri RequestInfo, sent string) bool {
+	want := s.launchToken.Load()
+	if want == nil || !remoteAddr(r).IsLoopback() || !ri.ClientIP.IsLoopback() {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(sent), *want) == 1
 }
 
 // ClientAddr returns the request's real client address as text, using the

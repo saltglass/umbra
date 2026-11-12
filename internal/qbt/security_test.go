@@ -29,6 +29,8 @@ import (
 //   - sessions end on logout, on a new app password and after an hour
 //     unused (TestSessionsEnd);
 //   - the bypass list, and a forged X-Forwarded-For (TestBypassList);
+//   - the native API's launch token, even over loopback
+//     (TestTheLaunchTokenDoesNotOpenIt);
 //   - a page on another site (TestAnotherSitesPageIsRefused);
 //   - no answer gives away a secret (TestNoAnswerHoldsASecret).
 
@@ -177,6 +179,23 @@ func TestOnlyTheAppPasswordOpensIt(t *testing.T) {
 	}
 	if code, _, _ := e.call(t, "GET", "/auth/login"); code != 405 {
 		t.Errorf("GET auth/login: %d, want 405", code)
+	}
+}
+
+// The launch token (UMBRA_LAUNCH_TOKEN) lets the app that started Umbra
+// into the native API only: here it is just another unknown header, over
+// loopback (the test server's address) as anywhere.
+func TestTheLaunchTokenDoesNotOpenIt(t *testing.T) {
+	e := newEnv(t)
+	const token = "launch-token-0123456789abcdef0123456789"
+	e.auth.SetLaunchToken(token)
+	for _, path := range []string{"/app/version", "/torrents/info", "/sync/maindata"} {
+		if code, body, _ := e.call(t, "GET", path, auth.LaunchTokenHeader, token); code != 403 {
+			t.Errorf("%s with the launch token: %d %q, want 403", path, code, body)
+		}
+	}
+	if code, body, _ := e.call(t, "POST", "/auth/login", auth.LaunchTokenHeader, token, "form", "username=x&password="+token); code != 401 {
+		t.Errorf("login with the launch token as the password: %d %q", code, body)
 	}
 }
 

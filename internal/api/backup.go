@@ -16,7 +16,7 @@ import (
 func (h *Handlers) DownloadBackup(w http.ResponseWriter, r *http.Request) {
 	if id := auth.Info(r.Context()).Identity; id == nil || id.Via != auth.ViaSession {
 		writeError(w, http.StatusForbidden, "account_needed",
-			"A backup holds the accounts and settings: sign in with your account to download one (the API key or the bypass list isn't enough).", nil)
+			"A backup holds the accounts and settings: sign in with your account to download one (the API key, the bypass list or the app that started Umbra isn't enough).", nil)
 		return
 	}
 	e, ok := h.engineFor(w, r)

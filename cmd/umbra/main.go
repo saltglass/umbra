@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -59,6 +60,14 @@ Bootstrap settings come from environment variables:
 Recovery: starting with UMBRA_RESET_AUTH=true turns password sign-in back on
 (without changing any password). Remove it again afterwards.
 
+Running as an app's private helper (all off unless set):
+  UMBRA_LISTEN=127.0.0.1:0      listen there instead (port 0: any free port)
+  UMBRA_ADDR_FILE=<file>        write the address listened on to this file
+  UMBRA_LAUNCH_TOKEN=<token>    requests sending it in X-Umbra-Launch-Token
+                                over loopback are the owner (32+ characters;
+                                needs UMBRA_LISTEN on a loopback address)
+  UMBRA_EXIT_WITH_PARENT=true   shut down when standard input closes
+
 Development: UMBRA_LOOPBACK_ONLY=true keeps Umbra on 127.0.0.1 (nothing beyond it
 is reached, not even the IP check) with the DHT and peer exchange off.
 `
@@ -75,7 +84,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	switch cmd {
 	case "serve":
-		return serve(stderr)
+		return serve(os.Stdin, stdout, stderr)
 	case "reset-auth":
 		return resetAuth(stdout, stderr)
 	case "restore":
@@ -103,18 +112,34 @@ func loadConfig(stderr io.Writer) (config.Config, bool) {
 	return cfg, true
 }
 
-func serve(stderr io.Writer) int {
+// serve runs the server until SIGINT or SIGTERM (or, with
+// UMBRA_EXIT_WITH_PARENT, until stdin closes), logging to stdout.
+func serve(stdin io.Reader, stdout, stderr io.Writer) int {
 	cfg, ok := loadConfig(stderr)
 	if !ok {
 		return 1
 	}
+	// Before anything can log it.
+	logs.HideValue(cfg.LaunchToken)
 	// Every line also goes to the Logs page's buffer, secrets hidden first.
 	logBuf := logs.NewBuffer()
-	logger := slog.New(logBuf.Handler(slog.NewTextHandler(os.Stdout, nil)))
+	logger := slog.New(logBuf.Handler(slog.NewTextHandler(stdout, nil)))
 	slog.SetDefault(logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if cfg.ExitWithParent {
+		// The app that started Umbra holds the other end of stdin; when it
+		// ends, stdin closes and Umbra shuts down as on SIGTERM.
+		var parentGone context.CancelFunc
+		ctx, parentGone = context.WithCancel(ctx)
+		defer parentGone()
+		go func() {
+			_, _ = io.Copy(io.Discard, stdin)
+			logger.Info("standard input closed: the app that started Umbra has gone")
+			parentGone()
+		}()
+	}
 
 	app, err := openApp(ctx, cfg, logger)
 	if err != nil {
@@ -122,6 +147,10 @@ func serve(stderr io.Writer) int {
 		return 1
 	}
 	defer func() { _ = app.db.Close() }()
+	if cfg.LaunchToken != "" {
+		app.auth.SetLaunchToken(cfg.LaunchToken)
+		logger.Info("UMBRA_LAUNCH_TOKEN is set: the app holding it is let in over loopback")
+	}
 
 	if cfg.ResetAuth {
 		if err := app.settings.EnableLocalLogin(ctx); err != nil {
@@ -130,6 +159,17 @@ func serve(stderr io.Writer) int {
 		}
 		logger.Warn("UMBRA_RESET_AUTH is set: password sign-in has been turned back on. Remove the variable once you're back in.")
 	}
+
+	// Listening first means the real port is known (UMBRA_LISTEN may ask
+	// for any free one), and a port in use stops Umbra before anything
+	// else starts.
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.ListenAddr())
+	if err != nil {
+		logger.Error("can't listen", "address", cfg.ListenAddr(), "error", err)
+		return 1
+	}
+	defer func() { _ = ln.Close() }() // Serve and Shutdown close it too
+	addr := ln.Addr().String()
 
 	broker := events.NewBroker()
 	app.settings.OnChange(func(group string) {
@@ -158,6 +198,15 @@ func serve(stderr io.Writer) int {
 		defer close(engineDone)
 		svc.Run(engineCtx)
 	}()
+	// closeEngine stops the engine and waits while it saves its records.
+	closeEngine := func() {
+		stopEngine()
+		select {
+		case <-engineDone:
+		case <-time.After(20 * time.Second):
+			logger.Warn("the engine didn't stop in time")
+		}
+	}
 	feed := api.NewFeed(svc, broker)
 	go feed.Run(baseCtx)
 
@@ -170,7 +219,6 @@ func serve(stderr io.Writer) int {
 	go notify.NewWatcher(app.settings, watched{svc}, mailer, logger).Run(baseCtx)
 
 	srv := &http.Server{
-		Addr:        net.JoinHostPort("", strconv.Itoa(cfg.Port)),
 		BaseContext: func(net.Listener) context.Context { return baseCtx },
 		Handler: server.New(server.Options{
 			URLBase:  cfg.URLBase,
@@ -203,8 +251,20 @@ func serve(stderr io.Writer) int {
 	}
 
 	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
-	logger.Info("umbra started", "version", buildinfo.Version, "port", cfg.Port, "url_base", cfg.URLBase)
+	go func() { errCh <- srv.Serve(ln) }()
+	if cfg.AddrFile != "" {
+		if err := writeAddrFile(cfg.AddrFile, addr); err != nil {
+			logger.Error("UMBRA_ADDR_FILE: can't write the address", "file", cfg.AddrFile, "error", err)
+			_ = srv.Close()
+			closeEngine()
+			return 1
+		}
+	}
+	started := []any{"version", buildinfo.Version, "port", ln.Addr().(*net.TCPAddr).Port, "url_base", cfg.URLBase}
+	if cfg.Listen != "" {
+		started = append(started, "address", addr)
+	}
+	logger.Info("umbra started", started...)
 
 	select {
 	case err := <-errCh:
@@ -220,13 +280,31 @@ func serve(stderr io.Writer) int {
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("shutdown failed", "error", err)
 	}
-	stopEngine()
-	select {
-	case <-engineDone:
-	case <-time.After(20 * time.Second):
-		logger.Warn("the engine didn't stop in time")
-	}
+	closeEngine()
 	return 0
+}
+
+// writeAddrFile puts addr in file, readable by this user only. It goes to
+// a temporary file in the same folder first and is renamed into place, so
+// a reader never sees it half written.
+func writeAddrFile(file, addr string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(file), "."+filepath.Base(file)+".*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // fails harmlessly once renamed
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.WriteString(addr); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), file)
 }
 
 // watched is the engine as the notification emails see it.
@@ -440,9 +518,14 @@ func healthcheck(stderr io.Writer) int {
 	if !ok {
 		return 1
 	}
+	addr, err := healthcheckAddr(cfg)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "unhealthy:", err)
+		return 1
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	url := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)) + "/ping"
+	url := "http://" + addr + "/ping"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -459,4 +542,35 @@ func healthcheck(stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// healthcheckAddr is where the local server should be answering: the
+// address it wrote to UMBRA_ADDR_FILE, else UMBRA_LISTEN, else UMBRA_PORT
+// on 127.0.0.1. A wildcard host (all interfaces) is asked on loopback.
+func healthcheckAddr(cfg config.Config) (string, error) {
+	listen := net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port))
+	if cfg.Listen != "" {
+		listen = cfg.Listen
+	}
+	if cfg.AddrFile != "" {
+		b, err := os.ReadFile(cfg.AddrFile)
+		if err != nil {
+			return "", fmt.Errorf("can't read UMBRA_ADDR_FILE: %w", err)
+		}
+		listen = strings.TrimSpace(string(b))
+	}
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "", err
+	}
+	if port == "0" {
+		return "", errors.New("UMBRA_LISTEN has port 0 (any free port): set UMBRA_ADDR_FILE so the real one can be found")
+	}
+	if ip, err := netip.ParseAddr(host); host == "" || (err == nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+		if err == nil && ip.Is6() && !ip.Is4In6() {
+			host = "::1"
+		}
+	}
+	return net.JoinHostPort(host, port), nil
 }
