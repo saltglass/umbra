@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -175,7 +177,9 @@ func startHelper(t *testing.T, stdin *os.File, env map[string]string) *helper {
 		if time.Now().After(deadline) {
 			t.Fatalf("no address file after 30s:\n%s", h.log.String())
 		}
-		time.Sleep(20 * time.Millisecond)
+		// Looked for often, as an app would, so a test can ask the
+		// moment the file appears.
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -314,5 +318,142 @@ func TestServeIgnoresStdinByDefault(t *testing.T) {
 	}
 	if !strings.Contains(h.log.String(), "shutting down") {
 		t.Errorf("log:\n%s", h.log.String())
+	}
+}
+
+// helperDataDir makes a data folder whose settings give the engine
+// peerPort for its peer port (the default, 6881, may be taken on the
+// computer running the tests).
+func helperDataDir(t *testing.T, peerPort int) string {
+	t.Helper()
+	dir := t.TempDir()
+	app, err := openApp(context.Background(), config.Config{DataDir: dir}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = app.db.Close() }()
+	c := app.settings.Connection()
+	c.ListenPort = peerPort
+	if _, err := app.settings.SaveConnection(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// freePort is a TCP port on 127.0.0.1 nobody was using a moment ago.
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// The address file means "ready": asked for the torrent list the moment it
+// appears, Umbra answers with the list, never "the torrent engine isn't
+// running" (seen when the Mac app started several helpers at once and the
+// engine was still starting behind an open web port).
+func TestTheEngineIsRunningOnceTheAddressFileAppears(t *testing.T) {
+	const token = "launch-token-0123456789abcdef0123456789"
+	// An engine whose start begins half a second late, as on a busy
+	// computer: without the wait, the file would appear long before the
+	// engine (checked: the old order fails here with engine_down).
+	slowEngineStartForTests = 500 * time.Millisecond
+	t.Cleanup(func() { slowEngineStartForTests = 0 })
+	h := startHelper(t, nil, map[string]string{
+		"UMBRA_LAUNCH_TOKEN": token,
+		"UMBRA_DATA_DIR":     helperDataDir(t, freePort(t)),
+	})
+	var body map[string]any
+	if c := h.get(t, "/api/v1/torrents", &body, auth.LaunchTokenHeader, token); c != 200 {
+		t.Errorf("the torrent list at once: %d %v\n%s", c, body, h.log.String())
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if code := h.wait(t); code != 0 {
+		t.Errorf("exit %d", code)
+	}
+}
+
+// When the engine can't start (here another program has the peer port),
+// Umbra still comes up, promptly rather than after the whole wait for the
+// engine, and says why: the top bar's totals carry the problem, and the
+// torrent list says the engine isn't running and why.
+func TestTheServerComesUpAndSaysWhyWhenTheEngineCantStart(t *testing.T) {
+	const token = "launch-token-0123456789abcdef0123456789"
+	// Hold the peer port, TCP and UDP, so the engine can't have it.
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	port := tcp.Addr().(*net.TCPAddr).Port
+	if udp, err := net.ListenPacket("udp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
+		defer udp.Close()
+	}
+	dir := helperDataDir(t, port)
+
+	start := time.Now()
+	h := startHelper(t, nil, map[string]string{"UMBRA_LAUNCH_TOKEN": token, "UMBRA_DATA_DIR": dir})
+	if took := time.Since(start); took >= engineStartWait {
+		t.Errorf("took %v to come up: it waited out the whole engine wait instead of seeing the failure", took)
+	}
+
+	var tr struct {
+		EngineProblem *struct {
+			Message  string `json:"message"`
+			PortBusy bool   `json:"portBusy"`
+		} `json:"engineProblem"`
+	}
+	if c := h.get(t, "/api/v1/transfer", &tr, auth.LaunchTokenHeader, token); c != 200 || tr.EngineProblem == nil ||
+		!tr.EngineProblem.PortBusy || !strings.Contains(tr.EngineProblem.Message, strconv.Itoa(port)) {
+		t.Errorf("transfer: %d %+v", c, tr.EngineProblem)
+	}
+	var e struct{ Code, Message string }
+	if c := h.get(t, "/api/v1/torrents", &e, auth.LaunchTokenHeader, token); c != 503 || e.Code != "engine_down" ||
+		!strings.Contains(e.Message, strconv.Itoa(port)) {
+		t.Errorf("torrent list: %d %+v", c, e)
+	}
+	if !strings.Contains(h.log.String(), "the engine can't start") {
+		t.Errorf("the log doesn't say why:\n%s", h.log.String())
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if code := h.wait(t); code != 0 {
+		t.Errorf("exit %d", code)
+	}
+}
+
+// An engine whose start hangs doesn't keep the web page away for ever:
+// after engineStartWait Umbra answers anyway, says so in the log, and the
+// engine comes up later as it always did.
+func TestAHungEngineStartDoesntHoldUpTheServer(t *testing.T) {
+	const token = "launch-token-0123456789abcdef0123456789"
+	// An engine start 3 seconds late stands in for one that hangs.
+	slowEngineStartForTests, engineStartWait = 3*time.Second, 200*time.Millisecond
+	t.Cleanup(func() { slowEngineStartForTests, engineStartWait = 0, 10*time.Second })
+	start := time.Now()
+	h := startHelper(t, nil, map[string]string{
+		"UMBRA_LAUNCH_TOKEN": token,
+		"UMBRA_DATA_DIR":     helperDataDir(t, freePort(t)),
+	})
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("took %v to come up with the engine still starting; it should stop waiting after %v", took, engineStartWait)
+	}
+	if c := h.get(t, "/ping", nil); c != 200 {
+		t.Errorf("ping while the engine starts: %d", c)
+	}
+	if !strings.Contains(h.log.String(), "the engine is taking a long time to start") {
+		t.Errorf("the log doesn't say it stopped waiting:\n%s", h.log.String())
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if code := h.wait(t); code != 0 {
+		t.Errorf("exit %d", code)
 	}
 }

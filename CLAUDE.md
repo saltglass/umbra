@@ -322,7 +322,9 @@ come across with the engine and must keep passing.
   results can't be trusted. GitHub Actions (`.github/workflows/ci.yml`)
   runs the whole suite on Intel/AMD on every push, and
   `.forgejo/workflows/ci.yml` does the same before a release on a
-  self-hosted Forgejo runner labelled `umbra-ci`.
+  self-hosted Forgejo runner labelled `umbra-ci` (slow, so it sets
+  `UMBRA_SKIP_SLOW_TESTS`, which today skips only zipstream's 8 GB zip
+  test; GitHub runs it).
 
 ### VPN
 
@@ -399,7 +401,9 @@ spoofed headers. Never weaken auth to make something work.
 - Four more exist for the Mac app and are off unless set:
   `UMBRA_LISTEN` (host:port to listen on, e.g. `127.0.0.1:0` for a free
   port; unset = every interface on `UMBRA_PORT`), `UMBRA_ADDR_FILE` (file
-  Umbra writes its real address to once up), `UMBRA_LAUNCH_TOKEN` (32+
+  Umbra writes its real address to once ready: the web port opens first,
+  then serve waits up to `engineStartWait`, 10 s, for the engine's first
+  start, failed or not, before it answers anyone or writes the file), `UMBRA_LAUNCH_TOKEN` (32+
   chars; header `X-Umbra-Launch-Token` is the owner with no sign-in;
   only with a loopback `UMBRA_LISTEN`, only from loopback connections,
   never on the qBittorrent API, never logged) and

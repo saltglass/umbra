@@ -28,7 +28,16 @@ type Service struct {
 	// uploads are files being sent from the browser to make a torrent of
 	// (upload.go).
 	uploads uploads
+	// started closes once Run has made its first attempt to start the
+	// engine, whether the engine came up or not (see Started).
+	started chan struct{}
 }
+
+// Started is closed once Run has made its first attempt to start the
+// engine: the engine is then running, or Problem says why it isn't. The
+// server waits for it before it answers anyone, so an early request finds
+// the engine there rather than "the torrent engine isn't running".
+func (s *Service) Started() <-chan struct{} { return s.started }
 
 // Close stops any torrent being made, then closes the engine.
 func (s *Service) Close() {
@@ -38,13 +47,14 @@ func (s *Service) Close() {
 
 // NewService makes a Service. Nothing runs until Run.
 func NewService(dataDir string, s *settings.Service, logger *slog.Logger) *Service {
-	return &Service{Host: NewHost(dataDir, logger), settings: s, logger: logger, now: time.Now}
+	return &Service{Host: NewHost(dataDir, logger), settings: s, logger: logger, now: time.Now, started: make(chan struct{})}
 }
 
 // Run starts the engine and keeps it in step with the settings until ctx
 // ends; then it closes the engine.
 func (s *Service) Run(ctx context.Context) {
 	s.Apply(WantedFrom(s.settings))
+	close(s.started)
 	changed := make(chan struct{}, 1)
 	s.settings.OnChange(func(group string) {
 		switch group {

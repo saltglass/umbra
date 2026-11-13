@@ -144,7 +144,7 @@ do nothing unless set; normal installs don't need them:
 | Variable | What it does |
 |---|---|
 | `UMBRA_LISTEN` | `host:port` to listen on, e.g. `127.0.0.1:0` (port 0 picks a free one). Unset: every interface on `UMBRA_PORT` |
-| `UMBRA_ADDR_FILE` | File Umbra writes its actual listening address to once it's up |
+| `UMBRA_ADDR_FILE` | File Umbra writes its actual listening address to once it's ready: answering, with the torrent engine started (or the reason it couldn't start known and shown). Umbra waits at most 10 seconds for the engine before answering anyway |
 | `UMBRA_LAUNCH_TOKEN` | Random token (32+ characters); a request with the `X-Umbra-Launch-Token` header is the owner, no sign-in. Only with a loopback `UMBRA_LISTEN` and only from loopback connections; never works on the qBittorrent API |
 | `UMBRA_EXIT_WITH_PARENT` | `true` shuts Umbra down cleanly when standard input closes (the app that started it has died) |
 

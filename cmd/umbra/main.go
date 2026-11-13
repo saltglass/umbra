@@ -112,6 +112,21 @@ func loadConfig(stderr io.Writer) (config.Config, bool) {
 	return cfg, true
 }
 
+// engineStartWait is how long serve waits for the engine's first start
+// before it answers requests anyway. Starting normally takes well under a
+// second; this only matters if starting hangs. It is kept below the Mac
+// app's own 20 seconds for a helper to come up, so a slow engine never
+// makes the app give up on a server that is otherwise fine.
+var engineStartWait = 10 * time.Second
+
+// slowEngineStartForTests delays the engine's background start by this
+// much. Only tests set it: on a fast computer the engine starts in well
+// under a millisecond, too quickly for a test to tell whether the server
+// waited for it. On a busy one (several helpers starting at once) the
+// background start can be late to begin, which this imitates. Zero
+// (always, outside tests) changes nothing.
+var slowEngineStartForTests time.Duration
+
 // serve runs the server until SIGINT or SIGTERM (or, with
 // UMBRA_EXIT_WITH_PARENT, until stdin closes), logging to stdout.
 func serve(stdin io.Reader, stdout, stderr io.Writer) int {
@@ -196,6 +211,7 @@ func serve(stdin io.Reader, stdout, stderr io.Writer) int {
 	engineDone := make(chan struct{})
 	go func() {
 		defer close(engineDone)
+		time.Sleep(slowEngineStartForTests) // zero outside tests
 		svc.Run(engineCtx)
 	}()
 	// closeEngine stops the engine and waits while it saves its records.
@@ -250,8 +266,27 @@ func serve(stdin io.Reader, stdout, stderr io.Writer) int {
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 
+	// Wait for the engine's first start before answering anyone, so a
+	// request that comes early finds the engine there instead of "the
+	// torrent engine isn't running" (the Mac app starts several helpers at
+	// once and asks straight away). The port is already open, so early
+	// connections simply wait in its queue meanwhile. If the engine can't
+	// start (the VPN fails, another program has the peer port), Umbra
+	// still comes up and the page says why, as before. And if starting
+	// hangs, Umbra stops waiting after engineStartWait and answers anyway,
+	// the engine coming up later as it always did.
+	select {
+	case <-svc.Started():
+	case <-time.After(engineStartWait):
+		logger.Warn("the engine is taking a long time to start; answering requests meanwhile", "waited", engineStartWait)
+	case <-ctx.Done():
+		// Asked to stop while starting: carry on to the shutdown below.
+	}
+
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(ln) }()
+	// The address file is written once Umbra is answering, engine started
+	// (or its problem known): to an app reading it, it means "ready".
 	if cfg.AddrFile != "" {
 		if err := writeAddrFile(cfg.AddrFile, addr); err != nil {
 			logger.Error("UMBRA_ADDR_FILE: can't write the address", "file", cfg.AddrFile, "error", err)

@@ -9,7 +9,10 @@ What changed in each version of Umbra, newest first.
   (listen on e.g. `127.0.0.1:0`), `UMBRA_ADDR_FILE` (where to write the
   address it got), `UMBRA_LAUNCH_TOKEN` (the app signs in with a token,
   loopback only, never the qBittorrent API) and `UMBRA_EXIT_WITH_PARENT`
-  (quit when the app dies). Unset, nothing changes. Releases also
+  (quit when the app dies). Unset, nothing changes. Umbra now starts
+  its torrent engine before it answers anyone (waiting at most 10
+  seconds), so the first requests no longer get "the torrent engine
+  isn't running"; the address file is written once it's ready. Releases also
   include a macOS (Apple silicon) binary, `umbra-<version>-darwin-arm64.tar.gz`.
 - **Create torrents.** "Create torrent…" (beside Add) makes a `.torrent`
   from a file or folder in the download or category folders, or from
