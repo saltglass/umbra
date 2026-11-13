@@ -99,6 +99,12 @@ func TestTheSizeIsRightPastFourGigabytes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("reads 8 GB of (sparse) files")
 	}
+	// The self-hosted Forgejo runner (about 1.5 slow cores) took four
+	// minutes over this; .forgejo/workflows/ci.yml sets this variable so
+	// it skips there. GitHub's faster runner still runs it on every push.
+	if os.Getenv("UMBRA_SKIP_SLOW_TESTS") != "" {
+		t.Skip("reads 8 GB of (sparse) files; UMBRA_SKIP_SLOW_TESTS is set (a slow runner)")
+	}
 	dir := t.TempDir()
 	cases := map[string][]Entry{
 		"exactly 4 GiB - 1": {sparse(t, dir, "edge.bin", math.MaxUint32)},

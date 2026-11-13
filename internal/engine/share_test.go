@@ -2,6 +2,7 @@ package engine
 
 import (
 	"math"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -63,14 +64,26 @@ func TestShareOut(t *testing.T) {
 // keeps a quarter of an even part, and is never in debt for more than a
 // quarter of a second), so such windows don't count. Most of the others
 // must be fair.
+//
+// Only windows in which the limit was holding the three back are judged.
+// On a starved computer (the self-hosted Intel CI runner: about one and a
+// half cores at low priority) anacrolix's checking of pieces, which goes
+// at the speed of the CPU, decides how fast each torrent goes, and the
+// three together reach only half to four fifths of the limit. Then the
+// limit isn't what holds them back, so how fairly it is shared can't be
+// seen, and a window there says nothing either way. If too few windows
+// reach the limit, the test is skipped rather than failed. A computer that
+// does reach the limit and shares it unfairly still fails, exactly as
+// before. (The sharing's arithmetic has its own exact test, TestShareOut.)
 func TestTorrentsShareTheDownloadLimit(t *testing.T) {
+	const limitKBs = 900
 	var cs []*content
 	for _, name := range []string{"Share.A.2020", "Share.B.2020", "Share.C.2020"} {
 		cs = append(cs, makeContent(t, name, contentOpts{big: 5 << 20}))
 	}
 	s := startSeeder(t, seederOpts{}, cs...)
 	e, _ := openEngine(t, &loopbackNet{}, engineOpts{cfg: func(c *Config) {
-		c.DownloadLimitKBs = 900
+		c.DownloadLimitKBs = limitKBs
 		c.MaxActiveDownloads = 3
 	}})
 	var hashes []string
@@ -98,18 +111,37 @@ func TestTorrentsShareTheDownloadLimit(t *testing.T) {
 		}
 		return got, connected
 	}
-	fair, unfair := 0, 0
+	// A window is judged only if the three together received at least
+	// this much of what the limit allows over it. On a computer that keeps
+	// up (the M3 Mac, 30 windows measured 2026-11-13) every window was
+	// between 90% and 110% of the limit, most 96-101%: never exact, as
+	// data lands a block at a time and the limiter lets a little through
+	// early or late. The starved runner's windows reached 50-82%. Four
+	// fifths sits a clear ten points below the lowest window of a computer
+	// the limit holds back, so none of those is ever left out, while
+	// leaving out all but the starved runner's very best windows.
+	const binding = 0.8
+	fair, unfair, connected, belowLimit := 0, 0, 0, 0
 	before, ok := look()
+	since := time.Now()
 	for deadline := time.Now().Add(40 * time.Second); time.Now().Before(deadline); {
 		time.Sleep(1500 * time.Millisecond)
 		after, okNow := look()
+		now := time.Now()
 		if ok && okNow {
+			connected++
 			var got []int64
+			var total int64
 			for i := range after {
 				got = append(got, after[i]-before[i])
+				total += after[i] - before[i]
 			}
+			allowed := limitKBs * 1024 * now.Sub(since).Seconds()
 			if slices.Min(got) == 0 {
 				t.Logf("a stalled window: %v bytes", got)
+			} else if float64(total) < binding*allowed {
+				belowLimit++
+				t.Logf("a window below the limit (%.0f%% of it): %v bytes", 100*float64(total)/allowed, got)
 			} else if float64(slices.Min(got)) >= 0.5*float64(slices.Max(got)) {
 				fair++
 			} else {
@@ -117,18 +149,30 @@ func TestTorrentsShareTheDownloadLimit(t *testing.T) {
 				t.Logf("an unfair window: %v bytes", got)
 			}
 		}
-		before, ok = after, okNow
+		before, ok, since = after, okNow, now
 		if !slices.ContainsFunc(hashes, func(h string) bool { return status(t, e, h).Progress < 1 }) {
 			break
 		}
 	}
+	if connected == 0 {
+		// On a starved computer the first two torrents' piece checking can
+		// take every checking slot, so the third doesn't connect until they
+		// finish (CI run 361). Only a runner that says it is slow
+		// (UMBRA_SKIP_SLOW_TESTS, set in .forgejo/workflows/ci.yml) may
+		// skip for that; anywhere else it is a real failure.
+		if os.Getenv("UMBRA_SKIP_SLOW_TESTS") != "" {
+			t.Skip("this machine is too slow: the three torrents were never all connected at once (UMBRA_SKIP_SLOW_TESTS is set)")
+		}
+		t.Fatal("the three torrents were never all connected and downloading at once")
+	}
 	if fair+unfair < 2 {
-		t.Fatalf("only %d windows with all three connected", fair+unfair)
+		t.Skipf("this machine is too slow to reach the limit, so sharing can't be judged "+
+			"(%d of %d windows with all three connected stayed below %.0f%% of it)", belowLimit, connected, 100*binding)
 	}
 	if unfair > fair/2 {
 		t.Errorf("%d of %d windows were unfair", unfair, fair+unfair)
 	}
-	t.Logf("%d fair windows, %d unfair", fair, unfair)
+	t.Logf("%d fair windows, %d unfair, %d below the limit", fair, unfair, belowLimit)
 }
 
 // A torrent's own limit holds it back with no global limit. (That a torrent

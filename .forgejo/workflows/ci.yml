@@ -35,6 +35,11 @@ jobs:
       npm_config_cache: /cache/npm
       # setup-go and setup-node keep downloaded toolchains here.
       RUNNER_TOOL_CACHE: /cache/toolcache
+      # This runner is slow (about 1.5 cores): skip the few tests that only
+      # measure bulk work, today just zipstream's 8 GB zip
+      # (TestTheSizeIsRightPastFourGigabytes, four minutes here). Every
+      # other test still runs; GitHub's CI runs that one too.
+      UMBRA_SKIP_SLOW_TESTS: "true"
     steps:
       - uses: actions/checkout@v4
 
