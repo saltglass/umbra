@@ -534,9 +534,36 @@ diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/storage/file-zero-length_
 +		t.Errorf("written: %d bytes of 1.bin, %d of 3.bin", len(one), len(three))
 +	}
 +}
+diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent-piece-request-order.go b/torrent-piece-request-order.go
+--- a/torrent-piece-request-order.go	2026-11-02 14:41:13
++++ b/torrent-piece-request-order.go	2026-11-13 13:02:03
+@@ -96,6 +96,14 @@
+ 	if !amortize.Try() {
+ 		return
+ 	}
++	if msg := t.pendingPiecesRequestOrderMismatch(); msg != "" {
++		panic(msg)
++	}
++}
++
++// pendingPiecesRequestOrderMismatch is checkPendingPiecesMatchesRequestOrder's comparison, every
++// time (Umbra's patch: split out so a test can run it): "" when they agree.
++func (t *Torrent) pendingPiecesRequestOrderMismatch() string {
+ 	short := *t.canonicalShortInfohash()
+ 	var proBitmap roaring.Bitmap
+ 	for item := range t.getPieceRequestOrder().Iter {
+@@ -114,6 +122,7 @@
+ 		intersection := roaring.And(&proBitmap, &t._pendingPieces)
+ 		exclPro := roaring.AndNot(&proBitmap, intersection)
+ 		exclPending := roaring.AndNot(&t._pendingPieces, intersection)
+-		panic(fmt.Sprintf("piece request order has %v and pending pieces has %v", exclPro.String(), exclPending.String()))
++		return fmt.Sprintf("piece request order has %v and pending pieces has %v", exclPro.String(), exclPending.String())
+ 	}
++	return ""
+ }
 diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent.go b/torrent.go
 --- a/torrent.go	2026-11-02 14:41:13
-+++ b/torrent.go	2026-11-03 14:10:53
++++ b/torrent.go	2026-11-13 13:04:40
 @@ -75,6 +75,9 @@
  	connStats AllConnStats
  	counters  TorrentStatCounters
@@ -547,7 +574,7 @@ diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent.go b/torrent.go
  	cl     *Client
  	logger log.Logger
  
-@@ -1931,17 +1934,57 @@
+@@ -1931,19 +1934,59 @@
  	t.updateWantPeersEvent()
  }
  
@@ -585,8 +612,8 @@ diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent.go b/torrent.go
 +	t.cl.regularTrackerAnnounceDispatcher.updateTimer()
  	t.announceList = nil
  	t.addTrackers(announceList)
-+}
-+
+ }
+ 
 +// trackerAnnouncerKeys are the announcer keys startScrapingTracker makes for a tracker URL.
 +func (t *Torrent) trackerAnnouncerKeys(_url string) (keys []torrentTrackerAnnouncerKey) {
 +	u, err := url.Parse(_url)
@@ -603,9 +630,95 @@ diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent.go b/torrent.go
 +		keys = append(keys, torrentTrackerAnnouncerKey{ShortInfohash: ih, url: trackerAnnouncerKey(_url)})
 +	}
 +	return keys
++}
++
+ // Don't call this before the info is available.
+ func (t *Torrent) bytesCompleted() int64 {
+ 	if !t.haveInfo() {
+@@ -3074,11 +3117,41 @@
  }
  
- // Don't call this before the info is available.
+ func (t *Torrent) disallowDataDownloadLocked() {
+-	t.dataDownloadDisallowed.Set()
++	if t.dataDownloadDisallowed.Set() {
++		t.unpendAllPiecesForDisallowedDownload()
++	}
+ 	t.iterPeers(func(p *Peer) {
+ 		// Could check if peer request state is empty/not interested?
+ 		p.onNeedUpdateRequests("disallow data download")
+ 		p.cancelAllRequests()
++	})
++}
++
++// Umbra's patch: once data download is disallowed every piece is ignored for requests, so its
++// priority falls to none, as AllowDataDownload does it the other way. Unfixed, the pending pieces
++// kept every piece while the request order took none, and the library's self-check
++// (checkPendingPiecesMatchesRequestOrder, run now and then) panicked, taking the process down.
++//
++// The pieces are updated with triggers off and the triggers run afterwards: a trigger asks
++// needData, which may run that self-check, and halfway through the update it would find pieces
++// still pending that the request order (which already sees the flag) no longer counts.
++func (t *Torrent) unpendAllPiecesForDisallowedDownload() {
++	if !t.haveInfo() {
++		return
++	}
++	was := t._pendingPieces.Clone()
++	triggers := t.disableTriggers
++	t.disableTriggers = true
++	t.updateAllPiecePriorities("data download disallowed")
++	t.disableTriggers = triggers
++	if triggers {
++		return
++	}
++	// Disallowing only ever takes pieces out of the pending ones.
++	was.AndNot(&t._pendingPieces)
++	was.Iterate(func(piece uint32) bool {
++		t.onPiecePendingTriggers(pieceIndex(piece))
++		return true
+ 	})
+ }
+ 
+diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent_disallow_test.go b/torrent_disallow_test.go
+--- a/torrent_disallow_test.go	1969-12-31 19:00:00
++++ b/torrent_disallow_test.go	2026-11-13 13:02:03
+@@ -0,0 +1,37 @@
++package torrent
++
++import (
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++)
++
++// A torrent whose data download is disallowed (Umbra parks a paused or
++// queued torrent this way) must keep its pending pieces and its piece request
++// order in agreement. Unfixed, disallowing changed what counts as requestable
++// without updating the pending pieces, so the library's own self-check
++// (amortized, so only now and then) panicked with "piece request order has {}
++// and pending pieces has {...}", taking down the whole process.
++func TestDisallowingDataDownloadKeepsPendingPiecesAndRequestOrderInAgreement(t *testing.T) {
++	cl := trackerTestClient(t)
++	to := addWanting(t, cl, otherTorrent(t, string(make([]byte, 100<<10))))
++	eventuallyTrue(t, 5*time.Second, "pieces pending", func() bool {
++		cl.lock()
++		defer cl.unlock()
++		return to.haveInfo() && to._pendingPieces.GetCardinality() == uint64(to.numPieces())
++	})
++	check := func(when string) {
++		cl.lock()
++		defer cl.unlock()
++		require.Empty(t, to.pendingPiecesRequestOrderMismatch(), when)
++	}
++	check("before disallowing")
++	to.DisallowDataDownload()
++	check("after disallowing")
++	to.AllowDataDownload()
++	check("after allowing again")
++	cl.lock()
++	require.False(t, to._pendingPieces.IsEmpty(), "pieces pending again")
++	cl.unlock()
++}
 diff -ruN --exclude=PATCHES.md --exclude=umbra.patch a/torrent_rate.go b/torrent_rate.go
 --- a/torrent_rate.go	1969-12-31 19:00:00
 +++ b/torrent_rate.go	2026-11-03 14:10:53

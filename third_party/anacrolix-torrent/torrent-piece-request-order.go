@@ -96,6 +96,14 @@ func (t *Torrent) checkPendingPiecesMatchesRequestOrder() {
 	if !amortize.Try() {
 		return
 	}
+	if msg := t.pendingPiecesRequestOrderMismatch(); msg != "" {
+		panic(msg)
+	}
+}
+
+// pendingPiecesRequestOrderMismatch is checkPendingPiecesMatchesRequestOrder's comparison, every
+// time (Umbra's patch: split out so a test can run it): "" when they agree.
+func (t *Torrent) pendingPiecesRequestOrderMismatch() string {
 	short := *t.canonicalShortInfohash()
 	var proBitmap roaring.Bitmap
 	for item := range t.getPieceRequestOrder().Iter {
@@ -114,6 +122,7 @@ func (t *Torrent) checkPendingPiecesMatchesRequestOrder() {
 		intersection := roaring.And(&proBitmap, &t._pendingPieces)
 		exclPro := roaring.AndNot(&proBitmap, intersection)
 		exclPending := roaring.AndNot(&t._pendingPieces, intersection)
-		panic(fmt.Sprintf("piece request order has %v and pending pieces has %v", exclPro.String(), exclPending.String()))
+		return fmt.Sprintf("piece request order has %v and pending pieces has %v", exclPro.String(), exclPending.String())
 	}
+	return ""
 }

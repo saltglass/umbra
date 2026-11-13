@@ -3117,11 +3117,41 @@ func (t *Torrent) DisallowDataDownload() {
 }
 
 func (t *Torrent) disallowDataDownloadLocked() {
-	t.dataDownloadDisallowed.Set()
+	if t.dataDownloadDisallowed.Set() {
+		t.unpendAllPiecesForDisallowedDownload()
+	}
 	t.iterPeers(func(p *Peer) {
 		// Could check if peer request state is empty/not interested?
 		p.onNeedUpdateRequests("disallow data download")
 		p.cancelAllRequests()
+	})
+}
+
+// Umbra's patch: once data download is disallowed every piece is ignored for requests, so its
+// priority falls to none, as AllowDataDownload does it the other way. Unfixed, the pending pieces
+// kept every piece while the request order took none, and the library's self-check
+// (checkPendingPiecesMatchesRequestOrder, run now and then) panicked, taking the process down.
+//
+// The pieces are updated with triggers off and the triggers run afterwards: a trigger asks
+// needData, which may run that self-check, and halfway through the update it would find pieces
+// still pending that the request order (which already sees the flag) no longer counts.
+func (t *Torrent) unpendAllPiecesForDisallowedDownload() {
+	if !t.haveInfo() {
+		return
+	}
+	was := t._pendingPieces.Clone()
+	triggers := t.disableTriggers
+	t.disableTriggers = true
+	t.updateAllPiecePriorities("data download disallowed")
+	t.disableTriggers = triggers
+	if triggers {
+		return
+	}
+	// Disallowing only ever takes pieces out of the pending ones.
+	was.AndNot(&t._pendingPieces)
+	was.Iterate(func(piece uint32) bool {
+		t.onPiecePendingTriggers(pieceIndex(piece))
+		return true
 	})
 }
 

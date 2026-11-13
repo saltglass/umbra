@@ -12,7 +12,7 @@ Decided with Dan 2026-10-28 (M2, option a): fix it here, test it
 extensively, and only then offer it upstream (ask Dan before sending
 anything). Not offered yet.
 
-## The changes (client-tracker-announcer.go, torrent.go, reannounce.go; 7: torrent_rate.go, client.go, peerconn.go; 8: client-tracker-announcer.go; 9: storage/file-torrent-io.go; 10: storage/file-torrent.go, storage/file-io-mmap.go)
+## The changes (client-tracker-announcer.go, torrent.go, reannounce.go; 7: torrent_rate.go, client.go, peerconn.go; 8: client-tracker-announcer.go; 9: storage/file-torrent-io.go; 10: storage/file-torrent.go, storage/file-io-mmap.go; 11: torrent.go, torrent-piece-request-order.go)
 
 1. **A torrent dropped and added again gets its tracker's peers.** The
    announce dispatcher remembered which Torrent to give announce results to
@@ -98,8 +98,22 @@ anything). Not offered yet.
    when the last handle still reading it is done. A read after `Close`
    (a late piece check, change 8) still works, and maps that file again
    until the process exits, as before.
+11. **A paused or queued torrent no longer trips the library's self-check**
+   (2026-11-13, Dan approved). The library keeps two records of the
+   pieces a torrent still wants: the pending pieces and the piece request
+   order. `DisallowDataDownload` (how Umbra parks a paused or queued
+   torrent) made the request order count none of them but left the
+   pending pieces as they were; `AllowDataDownload` updates both. The
+   library's own check that the two agree
+   (`checkPendingPiecesMatchesRequestOrder`, run now and then, most often
+   soon after start) then panicked, which ends the whole process. Found
+   when it stopped the engine tests on the Intel runner. Disallowing now
+   updates every piece's priority too, with the follow-up actions held
+   until the update is whole (run halfway, they hit the same check). The
+   check's comparison is split into its own function so a test can run
+   it every time; the check still panics as before.
 
-## Tests (tracker_lifecycle_test.go; 7: torrent_rate_test.go; 9: storage/file-zero-length_test.go; 10: storage/file-close-releases_test.go)
+## Tests (tracker_lifecycle_test.go; 7: torrent_rate_test.go; 9: storage/file-zero-length_test.go; 10: storage/file-close-releases_test.go; 11: torrent_disallow_test.go)
 
 Each fails on pristine v1.61.0 and passes here:
 `TestTrackerPeersReachTorrentReAddedAfterDrop`,
@@ -117,7 +131,10 @@ and `TestTorrentUploadRateLimiter` (on pristine v1.61.0 they don't build:
 change 10: `TestClosingATorrentLetsGoOfItsFiles` (pristine: "film.mkv
 still open after Close"), and Umbra's engine test
 `TestARemovedTorrentLetsGoOfItsDeletedFiles` (Linux only; pristine:
-"mapped: …/movie.mkv (deleted)"); 10 runs each under `-race`, every one
+"mapped: …/movie.mkv (deleted)"); change 11:
+`TestDisallowingDataDownloadKeepsPendingPiecesAndRequestOrderInAgreement`
+(pristine: "piece request order has {} and pending pieces has
+{0,1,2,3,4,5,6}"); 10 runs each under `-race`, every one
 3.7–3.9 s limited against about 0.02 s for the torrent without a limit.
 
 Checked 2026-10-28: the five tests 30 times in a row under `-race`; the
