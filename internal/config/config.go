@@ -63,6 +63,12 @@ type Config struct {
 	// (UMBRA_EXIT_WITH_PARENT=true), so it ends with the app that started
 	// it.
 	ExitWithParent bool
+	// HoldUntilVPN keeps the torrent engine held, touching no network,
+	// while no VPN is saved and the person has never chosen "Start without
+	// VPN" (UMBRA_HOLD_UNTIL_VPN=true). For the Mac app, whose first launch
+	// must not join anything before a VPN is set up. Off, a new install
+	// runs on the computer's own network until a VPN is added, as always.
+	HoldUntilVPN bool
 }
 
 // ListenAddr is the address to listen on: Listen, or every interface on
@@ -132,6 +138,7 @@ func Parse(getenv func(string) string) (Config, error) {
 
 	for name, dst := range map[string]*bool{
 		"UMBRA_RESET_AUTH": &cfg.ResetAuth, "UMBRA_LOOPBACK_ONLY": &cfg.LoopbackOnly, "UMBRA_EXIT_WITH_PARENT": &cfg.ExitWithParent,
+		"UMBRA_HOLD_UNTIL_VPN": &cfg.HoldUntilVPN,
 	} {
 		switch v := strings.ToLower(strings.TrimSpace(getenv(name))); v {
 		case "", "0", "false", "no":

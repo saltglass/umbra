@@ -20,6 +20,7 @@ import { Notice } from "@/components/ui/notice";
 import { Switch } from "@/components/ui/switch";
 import { useFeed } from "@/hooks/feed";
 import { errorText, vpnQuery } from "@/hooks/torrents";
+import { heldWords } from "@/lib/held";
 import { cn } from "@/lib/utils";
 
 /** "3 days 4 hours", "12 seconds". */
@@ -139,7 +140,8 @@ export function VpnPage() {
   };
 
   const state = vpn?.state ?? "none";
-  const look = looks[state];
+  const look =
+    state === "held" ? { ...looks.held, title: heldWords(vpn?.heldReason).title } : looks[state];
   const saved = vpn?.saved ?? [];
   const current = saved.find((p) => p.inUse);
   const switched = vpn?.lastSwitch?.toId === current?.id ? vpn?.lastSwitch : undefined;
@@ -356,14 +358,14 @@ export function VpnPage() {
         </p>
       </Section>
 
-      {state === "held" && (
+      {/* Not offered where it does nothing (a saved VPN that can't be used). */}
+      {state === "held" && heldWords(vpn?.heldReason).startWithout !== null && (
         <Section className={cn("border-dashed bg-transparent")}>
           <div className="flex flex-col gap-3 px-[18px] py-[13px] sm:flex-row sm:items-center sm:justify-between">
             <div>
               <div className="text-[13.5px] font-[550]">Start without VPN</div>
               <div className="mt-0.5 text-[12.5px] leading-[1.45] text-fg-3">
-                Torrents are held because the VPN was removed. Your real IP address will be visible
-                to peers.
+                {heldWords(vpn?.heldReason).startWithout}
               </div>
             </div>
             <Button

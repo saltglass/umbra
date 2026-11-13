@@ -22,6 +22,9 @@ import (
 //   - The only engine that ever gets the computer's network has no VPN config,
 //     and either runs because the person said so ("Start without VPN") or has
 //     never had a VPN.
+//   - With UMBRA_HOLD_UNTIL_VPN (the Mac app), even that last case is held:
+//     an install with no VPN runs on the computer's network only once the
+//     person has said so.
 
 type engineMode int
 
@@ -40,26 +43,37 @@ type enginePlan struct {
 	mode    engineMode
 	vpnText string
 	// hold: no torrent runs (the VPN was removed and the person hasn't said
-	// to go on without it, or the VPN can't be used).
-	hold bool
+	// to go on without it, none is set up yet under UMBRA_HOLD_UNTIL_VPN, or
+	// the VPN can't be used). reason says which (HeldVPNRemoved, ...).
+	hold   bool
+	reason string
 	// problem says why, for the status page.
 	problem string
 }
 
 // planFor works out how to run the engine for these settings: behind the
-// saved VPN in use, if there is one (M9). The second
-// result is the parsed VPN config, for modeVPN.
-func planFor(v settings.VPN) (enginePlan, *engine.WireGuardConfig) {
+// saved VPN in use, if there is one (M9). untilVPN is UMBRA_HOLD_UNTIL_VPN:
+// with no VPN saved and no recorded choice to run without one, the engine
+// is held. The second result is the parsed VPN config, for modeVPN.
+func planFor(v settings.VPN, untilVPN bool) (enginePlan, *engine.WireGuardConfig) {
 	if !v.HasVPN() {
-		return enginePlan{mode: modeOwn, hold: v.Held}, nil
+		switch {
+		case v.Held:
+			// Checked first, so behaviour without UMBRA_HOLD_UNTIL_VPN is
+			// exactly what it always was.
+			return enginePlan{mode: modeOwn, hold: true, reason: HeldVPNRemoved}, nil
+		case untilVPN && !v.ChoseNoVPN:
+			return enginePlan{mode: modeOwn, hold: true, reason: HeldNoVPNYet}, nil
+		}
+		return enginePlan{mode: modeOwn}, nil
 	}
 	if _, problem := v.Summary(); problem != "" {
-		return enginePlan{mode: modeBlocked, hold: true, problem: problem}, nil
+		return enginePlan{mode: modeBlocked, hold: true, reason: HeldVPNUnusable, problem: problem}, nil
 	}
 	cur, _ := v.Current()
 	cfg, err := engine.ParseWireGuard(cur.Config)
 	if err != nil {
-		return enginePlan{mode: modeBlocked, hold: true, problem: err.Error()}, nil
+		return enginePlan{mode: modeBlocked, hold: true, reason: HeldVPNUnusable, problem: err.Error()}, nil
 	}
 	return enginePlan{mode: modeVPN, vpnText: cur.Config}, cfg
 }
@@ -115,9 +129,39 @@ const (
 	// because the engine can't run); everything is stopped.
 	VPNDown = "down"
 	// VPNHeld: downloads are stopped until the person starts them without
-	// the VPN, or fixes the VPN config.
+	// the VPN, or fixes the VPN config (Status.HeldReason says which).
 	VPNHeld = "held"
 )
+
+// Why the engine is held (Status.HeldReason; api/openapi.yaml
+// VpnHeldReason), so the page can word it truthfully.
+const (
+	// HeldVPNRemoved: the last saved VPN was removed.
+	HeldVPNRemoved = "vpnRemoved"
+	// HeldNoVPNYet: no VPN has been set up yet and the person hasn't chosen
+	// to start without one (UMBRA_HOLD_UNTIL_VPN, the Mac app).
+	HeldNoVPNYet = "noVpnYet"
+	// HeldVPNUnusable: a VPN is saved but its config can't be read or used.
+	HeldVPNUnusable = "vpnUnusable"
+)
+
+// Messages for the held states that have no problem of their own.
+const (
+	heldRemovedMessage  = "Downloads are stopped until you start them without the VPN."
+	heldNoVPNYetMessage = "No VPN is set up yet, so nothing runs until you add one or choose to start without one."
+)
+
+// heldMessage is what a hold with this reason says (the unusable VPN's
+// own problem otherwise).
+func heldMessage(p enginePlan) string {
+	switch p.reason {
+	case HeldNoVPNYet:
+		return heldNoVPNYetMessage
+	case HeldVPNRemoved:
+		return heldRemovedMessage
+	}
+	return p.problem
+}
 
 // State is the engine's protection state, cheap enough to ask every second
 // (no lookups). It is "" while no engine has been asked for.
@@ -127,55 +171,52 @@ func (h *Host) State() string {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	st, _ := h.stateLocked()
+	st, _, _ := h.stateLocked()
 	return st
 }
 
-// stateLocked is the state and, for the held ones, why.
-func (h *Host) stateLocked() (state, message string) {
+// stateLocked is the state and, for the held ones, the message and the
+// reason (HeldVPNRemoved, ...; "" unless held).
+func (h *Host) stateLocked() (state, message, reason string) {
 	if h.eng == nil {
 		if h.err == nil {
-			return "", ""
+			return "", "", ""
 		}
 		// The engine can't run (Problem says why, in its own banner). The VPN
 		// state still tells the truth about the VPN: a port another program
 		// holds is not "VPN down".
-		plan, _ := planFor(h.want.VPN)
+		plan, _ := planFor(h.want.VPN, h.holdUntilVPN)
 		switch {
 		case h.vpnFailed:
-			return VPNDown, "The VPN can't start: " + h.err.Error() + "."
+			return VPNDown, "The VPN can't start: " + h.err.Error() + ".", ""
 		case plan.mode == modeVPN:
-			return VPNDown, "The VPN is stopped because the engine can't run: " + h.err.Error() + "."
-		case plan.mode == modeBlocked:
-			return VPNHeld, plan.problem
+			return VPNDown, "The VPN is stopped because the engine can't run: " + h.err.Error() + ".", ""
 		case plan.hold:
-			return VPNHeld, "Downloads are stopped until you start them without the VPN."
+			return VPNHeld, heldMessage(plan), plan.reason
 		}
-		return VPNNone, ""
+		return VPNNone, "", ""
 	}
 	switch h.plan.mode {
 	case modeVPN:
 		st := h.vpn.Status()
 		switch st.State {
 		case engine.VPNConnected:
-			return VPNConnected, ""
+			return VPNConnected, "", ""
 		case engine.VPNConnecting:
-			return VPNConnecting, "The VPN is connecting. Downloads start when it is."
+			return VPNConnecting, "The VPN is connecting. Downloads start when it is.", ""
 		}
 		if st.Leak {
-			return VPNDown, leakMessage
+			return VPNDown, leakMessage, ""
 		}
 		if st.Problem != "" {
-			return VPNDown, "The VPN stopped working: " + st.Problem + "."
+			return VPNDown, "The VPN stopped working: " + st.Problem + ".", ""
 		}
-		return VPNDown, "The VPN isn't connected, so downloads are stopped until it is."
-	case modeBlocked:
-		return VPNHeld, h.plan.problem
+		return VPNDown, "The VPN isn't connected, so downloads are stopped until it is.", ""
 	}
 	if h.plan.hold {
-		return VPNHeld, "Downloads are stopped until you start them without the VPN."
+		return VPNHeld, heldMessage(h.plan), h.plan.reason
 	}
-	return VPNNone, ""
+	return VPNNone, "", ""
 }
 
 const leakMessage = "Peers would see your real IP: the VPN isn't hiding it."
@@ -184,6 +225,9 @@ const leakMessage = "Peers would see your real IP: the VPN isn't hiding it."
 type Status struct {
 	State   string
 	Message string
+	// HeldReason says why, while held (HeldVPNRemoved, HeldNoVPNYet,
+	// HeldVPNUnusable); "" otherwise.
+	HeldReason string
 	// Since is when it got into this state (zero when not known).
 	Since         time.Time
 	LastHandshake time.Time
@@ -211,12 +255,12 @@ type Status struct {
 // looked up: there is no tunnel to check, and the top bar just says "No VPN".
 func (h *Host) Status(ctx context.Context, refresh bool) (Status, error) {
 	h.mu.Lock()
-	state, msg := h.stateLocked()
+	state, msg, reason := h.stateLocked()
 	if state == "" {
 		h.mu.Unlock()
 		return Status{}, ErrNotRunning
 	}
-	st := Status{State: state, Message: msg}
+	st := Status{State: state, Message: msg, HeldReason: reason}
 	vpn, ips, sum := h.vpn, h.ips, h.sum
 	direct, tunnel := h.traceDirect, h.traceTunnel
 	network := h.network
@@ -236,7 +280,7 @@ func (h *Host) Status(ctx context.Context, refresh bool) (Status, error) {
 		vpn.SetLeak(leak)
 	}
 	h.mu.Lock()
-	st.State, st.Message = h.stateLocked()
+	st.State, st.Message, st.HeldReason = h.stateLocked()
 	h.mu.Unlock()
 	v := vpn.Status()
 	st.Since, st.LastHandshake, st.RxBytes, st.TxBytes, st.Leak = v.Since, v.LastHandshake, v.RxBytes, v.TxBytes, v.Leak
@@ -247,8 +291,8 @@ func (h *Host) Status(ctx context.Context, refresh bool) (Status, error) {
 // the top bar shows every second.
 func (h *Host) Cached() Status {
 	h.mu.Lock()
-	state, msg := h.stateLocked()
-	st := Status{State: state, Message: msg}
+	state, msg, reason := h.stateLocked()
+	st := Status{State: state, Message: msg, HeldReason: reason}
 	vpn, ips := h.vpn, h.ips
 	h.mu.Unlock()
 	if vpn != nil && ips != nil {

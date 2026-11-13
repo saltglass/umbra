@@ -14,6 +14,29 @@ What changed in each version of Umbra, newest first.
   seconds), so the first requests no longer get "the torrent engine
   isn't running"; the address file is written once it's ready. Releases also
   include a macOS (Apple silicon) binary, `umbra-<version>-darwin-arm64.tar.gz`.
+- **For the Mac app: nothing goes out before a VPN is set up.** With
+  `UMBRA_HOLD_UNTIL_VPN=true` (opt-in; unset, nothing changes), an
+  install with no VPN that has never chosen "Start without VPN" starts
+  with every torrent held: no peer port, no DHT, no trackers, and a
+  torrent added by its web address isn't fetched (it says why). Adding a
+  VPN releases it, and so does "Start without VPN", which is now
+  remembered so the next launch doesn't hold again. The page says "Held:
+  no VPN yet" for this, not "VPN removed".
+- **API:** `GET /api/v1/vpn` gains `heldReason` and the live totals
+  (`/api/v1/transfer`) gain `vpnHeldReason`, sent only while held:
+  `vpnRemoved` (the last VPN was removed), `noVpnYet` (none set up yet,
+  under `UMBRA_HOLD_UNTIL_VPN`) or `vpnUnusable` (the saved VPN can't be
+  read or used). Older clients can ignore them.
+- **Fixed: while torrents were held, adding one by its web address
+  fetched the `.torrent` file over your own connection**, from the Add
+  dialog or an app like Radarr. That happened after removing the last VPN,
+  and even with a VPN saved whose config couldn't be read or used. A held
+  Umbra now fetches nothing and says what to do: add a VPN or start
+  without one, or fix the saved VPN in Settings → VPN. Apps are told the
+  add failed.
+- **Fixed:** a saved VPN that can't be used was shown as "Held: VPN
+  removed" with a "Start without VPN" button that did nothing. It now
+  says "Held: VPN can't be used" and points to Settings → VPN.
 - **Create torrents.** "Create torrent…" (beside Add) makes a `.torrent`
   from a file or folder in the download or category folders, or from
   one uploaded from your browser to one of them. Uploads go in 8 MB

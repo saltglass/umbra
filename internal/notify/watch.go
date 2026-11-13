@@ -128,8 +128,8 @@ func (w *Watcher) look() {
 		w.trouble(trouble)
 	}
 
-	// The VPN: down for a while, and back. (Held is the person's own doing:
-	// they removed the VPN.)
+	// The VPN: down for a while, and back. (Held is never emailed: the
+	// person removed the VPN, or hasn't set one up yet.)
 	down := tr.VPN == torrents.VPNDown || tr.VPN == torrents.VPNConnecting
 	switch {
 	case down && w.vpnDown.IsZero():

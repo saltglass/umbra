@@ -540,8 +540,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Release the hold left by removing the last VPN
-         * @description Peers will see the computer's real address.
+         * Run without a VPN, releasing the hold
+         * @description Releases the hold left by removing the last VPN, or the one a new install starts with under UMBRA_HOLD_UNTIL_VPN, and remembers the choice across restarts. Peers will see the computer's real address.
          */
         post: operations["startWithoutVpn"];
         delete?: never;
@@ -1631,6 +1631,7 @@ export interface components {
         };
         VpnStatus: {
             state: components["schemas"]["VpnState"];
+            heldReason?: components["schemas"]["VpnHeldReason"];
             /** @description Why it is down or held, in plain words. */
             message?: string;
             /** @description A VPN is saved. */
@@ -2035,6 +2036,11 @@ export interface components {
         };
         /** @enum {string} */
         VpnState: "connected" | "connecting" | "down" | "held" | "none";
+        /**
+         * @description Why the VPN state is `held` (sent only then; clients that don't know a value should treat it as held for an unknown reason). `vpnRemoved`: the last saved VPN was removed. `noVpnYet`: no VPN has been set up yet and nobody has chosen to start without one (UMBRA_HOLD_UNTIL_VPN; nothing has touched the network). `vpnUnusable`: a VPN is saved but its config can't be read or used. "Start without VPN" releases the first two; the third needs the VPN fixed.
+         * @enum {string}
+         */
+        VpnHeldReason: "vpnRemoved" | "noVpnYet" | "vpnUnusable";
         /** @description Why the torrent engine can't run (absent while it runs). Every torrent is stopped until it's fixed; the VPN state stays about the VPN. */
         EngineProblem: {
             message: string;
@@ -2072,6 +2078,7 @@ export interface components {
             incoming: boolean;
             dhtNodes: number;
             vpn: components["schemas"]["VpnState"];
+            vpnHeldReason?: components["schemas"]["VpnHeldReason"];
             /** @description The public IP peers see, when the VPN is connected. */
             vpnIp?: string;
             engineProblem?: components["schemas"]["EngineProblem"];

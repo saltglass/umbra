@@ -58,6 +58,37 @@ describe("Banners", () => {
     expect(await screen.findByRole("link", { name: "Logs" })).toBeTruthy();
   });
 
+  it("says the VPN was removed when that is why torrents are held", async () => {
+    show({ ...base, vpn: "held", vpnHeldReason: "vpnRemoved" });
+    expect(await screen.findByText(/^The VPN was removed: /)).toBeTruthy();
+  });
+
+  it("keeps the old wording for a hold from an older server (no reason sent)", async () => {
+    show({ ...base, vpn: "held" });
+    expect(await screen.findByText(/^The VPN was removed: /)).toBeTruthy();
+  });
+
+  it("never says the VPN was removed on a new install with none set up yet", async () => {
+    show({ ...base, vpn: "held", vpnHeldReason: "noVpnYet" });
+    expect(
+      await screen.findByText(
+        "No VPN is set up yet: all torrents are stopped until you add one or choose to start without it.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/removed/)).toBeNull();
+    expect(screen.getByRole("link", { name: "VPN settings" })).toBeTruthy();
+  });
+
+  it("says the saved VPN can't be used, not that it was removed", async () => {
+    show({ ...base, vpn: "held", vpnHeldReason: "vpnUnusable" });
+    expect(
+      await screen.findByText(
+        "The saved VPN can't be used: all torrents are stopped until you fix or replace it.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/removed/)).toBeNull();
+  });
+
   it("warns of the VPN down when that's the trouble", async () => {
     show({ ...base, vpn: "down" });
     expect(await screen.findByText(/VPN is down/)).toBeTruthy();

@@ -98,6 +98,13 @@ type VPN struct {
 	// person chooses "Start without VPN". Saved so a restart doesn't
 	// release it.
 	Held bool `json:"held"`
+	// ChoseNoVPN: the person chose "Start without VPN" at some point, so
+	// running without one is their decision. Saved so it lasts across
+	// restarts. Only the Mac app's UMBRA_HOLD_UNTIL_VPN reads it: with that
+	// on, an install with no VPN that has never made this choice starts
+	// held (torrents/vpn.go planFor). Older installs don't have it stored,
+	// which reads as "never chosen": the safe reading.
+	ChoseNoVPN bool `json:"choseNoVpn,omitempty"`
 	// Failover: when the one in use has been down for FailoverMinutes, try
 	// the next (off by default; Dan, 2026-11-05).
 	Failover        bool       `json:"failover"`
@@ -403,10 +410,12 @@ func (s *Service) SetVPNFailover(ctx context.Context, on bool, minutes int) erro
 	})
 }
 
-// StartWithoutVPN releases the hold left by removing the last VPN.
+// StartWithoutVPN releases the hold left by removing the last VPN, or
+// the one a new install starts with under UMBRA_HOLD_UNTIL_VPN, and
+// remembers the choice so the next start doesn't hold again.
 func (s *Service) StartWithoutVPN(ctx context.Context) error {
 	return s.saveVPN(ctx, func(v *VPN) error {
-		v.Held = false
+		v.Held, v.ChoseNoVPN = false, true
 		return nil
 	})
 }

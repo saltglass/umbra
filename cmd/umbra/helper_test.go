@@ -457,3 +457,109 @@ func TestAHungEngineStartDoesntHoldUpTheServer(t *testing.T) {
 		t.Errorf("exit %d", code)
 	}
 }
+
+// post sends an empty POST to the helper as the app (by its launch token).
+func (h *helper) post(t *testing.T, path, token string) int {
+	t.Helper()
+	req, err := http.NewRequest("POST", "http://"+h.addr(t)+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(auth.LaunchTokenHeader, token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+// peerPortOpen says whether something answers on 127.0.0.1:port.
+func peerPortOpen(port int) bool {
+	c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 200*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+// stopHelper shuts the helper down as the app would (SIGTERM).
+func stopHelper(t *testing.T, h *helper) {
+	t.Helper()
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if code := h.wait(t); code != 0 {
+		t.Errorf("exit %d", code)
+	}
+}
+
+// UMBRA_HOLD_UNTIL_VPN, through the real startup: a new install comes up
+// (the engine's first start, held, still lets the server answer) with
+// nothing on its peer port and says why; "Start without VPN" opens the
+// port; and the next launch remembers that choice. Without the setting a
+// new install opens its peer port at once, as always.
+func TestServeHoldsANewInstallUntilAVPNOrAChoice(t *testing.T) {
+	const token = "launch-token-0123456789abcdef0123456789"
+	type transfer struct {
+		VPN    string `json:"vpn"`
+		Reason string `json:"vpnHeldReason"`
+	}
+
+	port := freePort(t)
+	dir := helperDataDir(t, port)
+	env := map[string]string{"UMBRA_LAUNCH_TOKEN": token, "UMBRA_DATA_DIR": dir, "UMBRA_HOLD_UNTIL_VPN": "true"}
+	start := time.Now()
+	h := startHelper(t, nil, env)
+	// The held engine's first start counts as started: no waiting it out.
+	if took := time.Since(start); took >= engineStartWait || strings.Contains(h.log.String(), "taking a long time to start") {
+		t.Errorf("a held engine kept the server waiting (%v)", took)
+	}
+	var tr transfer
+	if c := h.get(t, "/api/v1/transfer", &tr, auth.LaunchTokenHeader, token); c != 200 || tr.VPN != "held" || tr.Reason != "noVpnYet" {
+		t.Errorf("a new install: %d %+v\n%s", c, tr, h.log.String())
+	}
+	time.Sleep(300 * time.Millisecond)
+	if peerPortOpen(port) {
+		t.Errorf("the peer port %d is open while held", port)
+	}
+	if c := h.post(t, "/api/v1/vpn/start-without", token); c != 204 {
+		t.Fatalf("start without: %d", c)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !peerPortOpen(port) && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !peerPortOpen(port) {
+		t.Errorf("the peer port %d never opened after starting without a VPN", port)
+	}
+	tr = transfer{}
+	if h.get(t, "/api/v1/transfer", &tr, auth.LaunchTokenHeader, token); tr.VPN != "none" || tr.Reason != "" {
+		t.Errorf("after start without: %+v", tr)
+	}
+	stopHelper(t, h)
+
+	// The next launch: the choice is remembered, nothing is held.
+	h = startHelper(t, nil, env)
+	tr = transfer{}
+	if h.get(t, "/api/v1/transfer", &tr, auth.LaunchTokenHeader, token); tr.VPN != "none" || tr.Reason != "" {
+		t.Errorf("the next launch: %+v", tr)
+	}
+	if !peerPortOpen(port) {
+		t.Errorf("the peer port %d isn't open on the next launch", port)
+	}
+	stopHelper(t, h)
+
+	// Without the setting, a new install runs as it always has.
+	port = freePort(t)
+	h = startHelper(t, nil, map[string]string{"UMBRA_LAUNCH_TOKEN": token, "UMBRA_DATA_DIR": helperDataDir(t, port), "UMBRA_HOLD_UNTIL_VPN": ""})
+	tr = transfer{}
+	if h.get(t, "/api/v1/transfer", &tr, auth.LaunchTokenHeader, token); tr.VPN != "none" || tr.Reason != "" {
+		t.Errorf("a new install without the setting: %+v", tr)
+	}
+	if !peerPortOpen(port) {
+		t.Errorf("without the setting, the peer port %d isn't open", port)
+	}
+	stopHelper(t, h)
+}

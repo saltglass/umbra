@@ -21,6 +21,12 @@ import (
 // network, like the torrent's own traffic: behind the VPN when there is
 // one, and not at all while the kill switch has stopped everything.
 //
+// Nor while the engine is held, for any reason (the last VPN removed, the
+// saved one unusable, none set up yet under UMBRA_HOLD_UNTIL_VPN): a held
+// engine with no working VPN is given the computer's own network, so a
+// fetch then would go out on the person's real address. It is refused with
+// what to do instead (heldFetchError).
+//
 // Except on the home network (Dan, 2026-10-29): an indexer such as
 // Prowlarr hands out links on a private address, which the VPN can't
 // reach. A private address (10.x, 172.16-31.x, 192.168.x, loopback,
@@ -41,6 +47,26 @@ type Fetched struct {
 	Magnet  string
 }
 
+// The refusals while held, one per reason (errors.Is finds them). Their
+// words start in lower case: the API capitalizes them.
+var (
+	ErrHeldUntilVPN  = errors.New("no VPN is set up yet, so nothing is downloaded: add a VPN in Settings → VPN, or choose to start without one, then add the address again")
+	ErrHeldVPNGone   = errors.New("the VPN was removed, so nothing is downloaded: add a VPN in Settings → VPN, or choose to start without one, then add the address again")
+	ErrHeldVPNBroken = errors.New("the saved VPN can't be used, so nothing is downloaded: fix or replace it in Settings → VPN, then add the address again")
+)
+
+// heldFetchError is the refusal for a hold with this reason.
+func heldFetchError(reason string) error {
+	switch reason {
+	case HeldNoVPNYet:
+		return ErrHeldUntilVPN
+	case HeldVPNRemoved:
+		return ErrHeldVPNGone
+	}
+	// Unusable, or any hold not named yet: when in doubt, refuse.
+	return ErrHeldVPNBroken
+}
+
 // FetchTorrent downloads a .torrent file from an http:// or https://
 // address through the engine's network. Its errors never repeat the
 // address, which often holds an indexer's API key.
@@ -48,6 +74,9 @@ func (s *Service) FetchTorrent(ctx context.Context, address string) (Fetched, er
 	u, err := url.Parse(strings.TrimSpace(address))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return Fetched{}, errors.New("that isn't a web address (http:// or https://)")
+	}
+	if reason := s.heldReason(); reason != "" {
+		return Fetched{}, heldFetchError(reason)
 	}
 	e, err := s.Engine()
 	if err != nil {

@@ -67,6 +67,9 @@ Running as an app's private helper (all off unless set):
                                 over loopback are the owner (32+ characters;
                                 needs UMBRA_LISTEN on a loopback address)
   UMBRA_EXIT_WITH_PARENT=true   shut down when standard input closes
+  UMBRA_HOLD_UNTIL_VPN=true     with no VPN saved, keep torrents held (no
+                                network at all) until one is added or
+                                "Start without VPN" is chosen (remembered)
 
 Development: UMBRA_LOOPBACK_ONLY=true keeps Umbra on 127.0.0.1 (nothing beyond it
 is reached, not even the IP check) with the DHT and peer exchange off.
@@ -207,6 +210,11 @@ func serve(stdin io.Reader, stdout, stderr io.Writer) int {
 			c.ListenHost = "127.0.0.1"
 			c.DHT, c.PEX = false, false
 		})
+	}
+	if cfg.HoldUntilVPN {
+		// Before the engine's first start, so that start is already held.
+		svc.HoldUntilVPN()
+		logger.Info("UMBRA_HOLD_UNTIL_VPN is set: with no VPN saved, torrents stay held until one is added or you choose to start without one")
 	}
 	engineDone := make(chan struct{})
 	go func() {

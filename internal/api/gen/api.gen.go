@@ -469,6 +469,27 @@ func (e TrackerState) Valid() bool {
 	}
 }
 
+// Defines values for VpnHeldReason.
+const (
+	NoVpnYet    VpnHeldReason = "noVpnYet"
+	VpnRemoved  VpnHeldReason = "vpnRemoved"
+	VpnUnusable VpnHeldReason = "vpnUnusable"
+)
+
+// Valid indicates whether the value is a known member of the VpnHeldReason enum.
+func (e VpnHeldReason) Valid() bool {
+	switch e {
+	case NoVpnYet:
+		return true
+	case VpnRemoved:
+		return true
+	case VpnUnusable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for VpnState.
 const (
 	VpnStateConnected  VpnState = "connected"
@@ -1430,6 +1451,9 @@ type Transfer struct {
 	UpSpeed           int64    `json:"upSpeed"`
 	Vpn               VpnState `json:"vpn"`
 
+	// VpnHeldReason Why the VPN state is `held` (sent only then; clients that don't know a value should treat it as held for an unknown reason). `vpnRemoved`: the last saved VPN was removed. `noVpnYet`: no VPN has been set up yet and nobody has chosen to start without one (UMBRA_HOLD_UNTIL_VPN; nothing has touched the network). `vpnUnusable`: a VPN is saved but its config can't be read or used. "Start without VPN" releases the first two; the third needs the VPN fixed.
+	VpnHeldReason *VpnHeldReason `json:"vpnHeldReason,omitempty"`
+
 	// VpnIp The public IP peers see, when the VPN is connected.
 	VpnIp *string `json:"vpnIp,omitempty"`
 }
@@ -1489,6 +1513,9 @@ type VpnFailover struct {
 	Minutes int `json:"minutes"`
 }
 
+// VpnHeldReason Why the VPN state is `held` (sent only then; clients that don't know a value should treat it as held for an unknown reason). `vpnRemoved`: the last saved VPN was removed. `noVpnYet`: no VPN has been set up yet and nobody has chosen to start without one (UMBRA_HOLD_UNTIL_VPN; nothing has touched the network). `vpnUnusable`: a VPN is saved but its config can't be read or used. "Start without VPN" releases the first two; the third needs the VPN fixed.
+type VpnHeldReason string
+
 // VpnProfile A saved VPN. Its config (and private key) is never sent.
 type VpnProfile struct {
 	Endpoint *string `json:"endpoint,omitempty"`
@@ -1520,9 +1547,12 @@ type VpnStatus struct {
 	Failover VpnFailover `json:"failover"`
 
 	// ForwardedPort The port the VPN provider forwards to the VPN in use; absent when none.
-	ForwardedPort *int       `json:"forwardedPort,omitempty"`
-	IpError       *string    `json:"ipError,omitempty"`
-	LastHandshake *time.Time `json:"lastHandshake,omitempty"`
+	ForwardedPort *int `json:"forwardedPort,omitempty"`
+
+	// HeldReason Why the VPN state is `held` (sent only then; clients that don't know a value should treat it as held for an unknown reason). `vpnRemoved`: the last saved VPN was removed. `noVpnYet`: no VPN has been set up yet and nobody has chosen to start without one (UMBRA_HOLD_UNTIL_VPN; nothing has touched the network). `vpnUnusable`: a VPN is saved but its config can't be read or used. "Start without VPN" releases the first two; the third needs the VPN fixed.
+	HeldReason    *VpnHeldReason `json:"heldReason,omitempty"`
+	IpError       *string        `json:"ipError,omitempty"`
+	LastHandshake *time.Time     `json:"lastHandshake,omitempty"`
 
 	// LastSwitch The last time switching (not the person) put another VPN in use. Names as they were then.
 	LastSwitch *VpnSwitch `json:"lastSwitch,omitempty"`
@@ -2043,7 +2073,7 @@ type ServerInterface interface {
 	// OrderVpns Set the order switching tries the saved VPNs in
 	// (PUT /vpn/order)
 	OrderVpns(w http.ResponseWriter, r *http.Request)
-	// StartWithoutVpn Release the hold left by removing the last VPN
+	// StartWithoutVpn Run without a VPN, releasing the hold
 	// (POST /vpn/start-without)
 	StartWithoutVpn(w http.ResponseWriter, r *http.Request)
 }
@@ -2508,7 +2538,7 @@ func (_ Unimplemented) OrderVpns(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// StartWithoutVpn Release the hold left by removing the last VPN
+// StartWithoutVpn Run without a VPN, releasing the hold
 // (POST /vpn/start-without)
 func (_ Unimplemented) StartWithoutVpn(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)

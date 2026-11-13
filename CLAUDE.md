@@ -343,9 +343,24 @@ come across with the engine and must keep passing.
 - Kill-switch states: `connecting` (no handshake yet, nothing runs),
   `connected` (handshake in the last 180 s), `down` (handshake went stale,
   the tunnel failed, or the IP check shows the real address), `held` (VPN
-  removed; stays stopped until the user chooses "Start without VPN"). While
+  removed, or none set up yet under `UMBRA_HOLD_UNTIL_VPN`, or the saved
+  one unusable; stays stopped until the user adds or fixes one or chooses
+  "Start without VPN"). While
   not connected, every torrent stops and the anacrolix client and all its
   sockets are closed; paused flags are never touched.
+- **Held, and why** (`heldReason` in the API: `vpnRemoved`, `noVpnYet`,
+  `vpnUnusable`). `noVpnYet` is the Mac app's: with
+  `UMBRA_HOLD_UNTIL_VPN`, an install with no saved VPN and no
+  `settings.VPN.ChoseNoVPN` (set by "Start without VPN", kept across
+  restarts) is held from the engine's first start (`torrents/vpn.go`
+  `planFor`). An older install that never stored the choice reads as
+  "never chosen", so it is held too: when in doubt, hold. Without the
+  variable, or with a VPN saved, nothing changes.
+- **A held engine fetches nothing** (`torrents/fetch.go`): a held engine
+  with no working VPN has the computer's own network, so a `.torrent`
+  file's web address (Add dialog, qBittorrent API) is refused while held,
+  for every reason, with words for each (`heldFetchError`). Before
+  2026-11-13 such fetches went out on the real address.
 - **The VPN config is a secret** (it holds the private key): stored sealed,
   never in an API answer, log line or error. The API shows only a summary
   with the public key.
@@ -398,7 +413,7 @@ spoofed headers. Never weaken auth to make something work.
 
 - Env vars are bootstrap only: `UMBRA_DATA_DIR`, `UMBRA_PORT` (default
   **7979**), `UMBRA_URL_BASE`, `UMBRA_SECRET_KEY`, `UMBRA_RESET_AUTH`.
-- Four more exist for the Mac app and are off unless set:
+- Five more exist for the Mac app and are off unless set:
   `UMBRA_LISTEN` (host:port to listen on, e.g. `127.0.0.1:0` for a free
   port; unset = every interface on `UMBRA_PORT`), `UMBRA_ADDR_FILE` (file
   Umbra writes its real address to once ready: the web port opens first,
@@ -406,8 +421,10 @@ spoofed headers. Never weaken auth to make something work.
   start, failed or not, before it answers anyone or writes the file), `UMBRA_LAUNCH_TOKEN` (32+
   chars; header `X-Umbra-Launch-Token` is the owner with no sign-in;
   only with a loopback `UMBRA_LISTEN`, only from loopback connections,
-  never on the qBittorrent API, never logged) and
-  `UMBRA_EXIT_WITH_PARENT=true` (shut down cleanly when stdin closes).
+  never on the qBittorrent API, never logged),
+  `UMBRA_EXIT_WITH_PARENT=true` (shut down cleanly when stdin closes) and
+  `UMBRA_HOLD_UNTIL_VPN=true` (with no VPN saved and no recorded
+  "Start without VPN", the engine starts held: see "VPN").
 - The peer port (TCP+UDP) is a setting, separate from the web port.
 - Everything else lives in the database and is edited in the UI.
 - `GET /ping`: unauthenticated, no external calls, for healthchecks. The

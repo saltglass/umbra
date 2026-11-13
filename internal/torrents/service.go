@@ -188,6 +188,8 @@ type Transfer struct {
 	// peers see when it is connected and has been looked up.
 	VPN   string
 	VPNIP string
+	// VPNHeldReason says why, while VPN is VPNHeld (HeldVPNRemoved, ...).
+	VPNHeldReason string
 	// Problem says why the engine can't run ("" while it runs); PortBusy:
 	// because another program has the peer port.
 	Problem  string
@@ -213,7 +215,7 @@ func (s *Service) Transfer() Transfer {
 	}
 	tr.Problem, tr.PortBusy = s.Problem()
 	st := s.Cached()
-	tr.VPN = st.State
+	tr.VPN, tr.VPNHeldReason = st.State, st.HeldReason
 	if tr.VPN == "" {
 		tr.VPN = VPNDown // asked for and not running
 	}

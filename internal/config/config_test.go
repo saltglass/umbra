@@ -72,7 +72,7 @@ func TestHelperSettingsOffByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Listen != "" || cfg.AddrFile != "" || cfg.LaunchToken != "" || cfg.ExitWithParent {
+	if cfg.Listen != "" || cfg.AddrFile != "" || cfg.LaunchToken != "" || cfg.ExitWithParent || cfg.HoldUntilVPN {
 		t.Errorf("defaults = %+v", cfg)
 	}
 	if got := cfg.ListenAddr(); got != ":7979" {
@@ -92,12 +92,13 @@ func TestHelperSettings(t *testing.T) {
 		"UMBRA_ADDR_FILE":        "/run/umbra/addr",
 		"UMBRA_LAUNCH_TOKEN":     goodToken,
 		"UMBRA_EXIT_WITH_PARENT": "yes",
+		"UMBRA_HOLD_UNTIL_VPN":   "true",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Listen != "127.0.0.1:0" || cfg.ListenAddr() != "127.0.0.1:0" || cfg.AddrFile != "/run/umbra/addr" ||
-		cfg.LaunchToken != goodToken || !cfg.ExitWithParent {
+		cfg.LaunchToken != goodToken || !cfg.ExitWithParent || !cfg.HoldUntilVPN {
 		t.Errorf("parsed = %+v", cfg)
 	}
 	for _, ok := range []string{"127.0.0.1:7979", "[::1]:0", ":0", "0.0.0.0:65535", "localhost:8080"} {
@@ -117,6 +118,12 @@ func TestHelperSettings(t *testing.T) {
 		if cfg, err := Parse(env(map[string]string{"UMBRA_EXIT_WITH_PARENT": off})); err != nil || cfg.ExitWithParent {
 			t.Errorf("UMBRA_EXIT_WITH_PARENT=%q: %v %v", off, cfg.ExitWithParent, err)
 		}
+		if cfg, err := Parse(env(map[string]string{"UMBRA_HOLD_UNTIL_VPN": off})); err != nil || cfg.HoldUntilVPN {
+			t.Errorf("UMBRA_HOLD_UNTIL_VPN=%q: %v %v", off, cfg.HoldUntilVPN, err)
+		}
+	}
+	if _, err := Parse(env(map[string]string{"UMBRA_HOLD_UNTIL_VPN": "maybe"})); err == nil || !strings.Contains(err.Error(), "UMBRA_HOLD_UNTIL_VPN") {
+		t.Errorf("bad UMBRA_HOLD_UNTIL_VPN: %v", err)
 	}
 }
 

@@ -43,6 +43,13 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, nil)
+}
+
+// newEnvWith is newEnv with a chance to set up the torrent service before
+// the engine first starts (as serve does for UMBRA_HOLD_UNTIL_VPN).
+func newEnvWith(t *testing.T, before func(*torrents.Service)) *env {
+	t.Helper()
 	db := storetest.New(t)
 	box, err := secrets.New("test-secret-key-0123456789")
 	if err != nil {
@@ -60,6 +67,9 @@ func newEnv(t *testing.T) *env {
 		c.ListenPort, c.ListenHost = 0, "127.0.0.1"
 		c.DHT, c.PEX = false, false
 	})
+	if before != nil {
+		before(svc)
+	}
 	svc.Apply(torrents.WantedFrom(st))
 	// As the app's own loop does (torrents.Service.Run), at once.
 	st.OnChange(func(string) { svc.Apply(torrents.WantedFrom(st)) })
@@ -424,8 +434,96 @@ func TestSavedVPNs(t *testing.T) {
 	}
 	e.do(t, "DELETE", "/vpn/configs/"+a.ID, "", nil)
 	var held map[string]any
-	if e.do(t, "GET", "/vpn", "", &held); held["state"] != "held" || held["configured"] != false {
+	if e.do(t, "GET", "/vpn", "", &held); held["state"] != "held" || held["configured"] != false || held["heldReason"] != "vpnRemoved" {
 		t.Errorf("after removing the last: %v", held)
+	}
+	var tr map[string]any
+	if e.do(t, "GET", "/transfer", "", &tr); tr["vpn"] != "held" || tr["vpnHeldReason"] != "vpnRemoved" {
+		t.Errorf("the top bar after removing the last: %v", tr)
+	}
+	// Held, so a torrent's web address isn't fetched, and the Add dialog
+	// says what to do.
+	expectNoFetch(t, e, "The VPN was removed, so nothing is downloaded: add a VPN in Settings → VPN, or choose to start without one")
+}
+
+// expectNoFetch adds a torrent by its web address while held: refused with
+// these words, and the address never asked.
+func expectNoFetch(t *testing.T, e *env, words string) {
+	t.Helper()
+	asked := false
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked = true }))
+	defer srv.Close()
+	var er struct {
+		Fields map[string]string `json:"fields"`
+	}
+	if c := e.do(t, "POST", "/torrents/inspect", `{"url":"`+srv.URL+`/x.torrent"}`, &er); c != 422 || !strings.Contains(er.Fields["url"], words) {
+		t.Errorf("add by address while held: %d %+v", c, er)
+	}
+	if asked {
+		t.Error("the address was fetched while held")
+	}
+}
+
+// UMBRA_HOLD_UNTIL_VPN (the Mac app): a new install is held, and both the
+// VPN page and the top bar's totals say why, so a client can word it
+// ("no VPN yet", not "the VPN was removed"). "Start without VPN" releases
+// it; so does adding a VPN.
+func TestANewInstallHeldUntilAVPNSaysWhy(t *testing.T) {
+	hold := func(s *torrents.Service) { s.HoldUntilVPN() }
+	vpnAndTransfer := func(e *env) (vpn, tr map[string]any) {
+		t.Helper()
+		if c := e.do(t, "GET", "/vpn", "", &vpn); c != 200 {
+			t.Fatalf("GET /vpn: %d", c)
+		}
+		if c := e.do(t, "GET", "/transfer", "", &tr); c != 200 {
+			t.Fatalf("GET /transfer: %d", c)
+		}
+		return vpn, tr
+	}
+
+	e := newEnvWith(t, hold)
+	e.do(t, "POST", "/auth/setup", `{"username":"dan","password":"a-good-password"}`, nil)
+	vpn, tr := vpnAndTransfer(e)
+	msg, _ := vpn["message"].(string)
+	if vpn["state"] != "held" || vpn["heldReason"] != "noVpnYet" || vpn["configured"] != false ||
+		!strings.Contains(msg, "No VPN is set up yet") {
+		t.Errorf("a new install: %v", vpn)
+	}
+	if tr["vpn"] != "held" || tr["vpnHeldReason"] != "noVpnYet" {
+		t.Errorf("a new install's top bar: %v", tr)
+	}
+	expectNoFetch(t, e, "No VPN is set up yet, so nothing is downloaded")
+	if c := e.do(t, "POST", "/vpn/start-without", "", nil); c != 204 {
+		t.Fatalf("start without: %d", c)
+	}
+	vpn, tr = vpnAndTransfer(e)
+	if _, ok := vpn["heldReason"]; vpn["state"] != "none" || ok {
+		t.Errorf("after start without: %v", vpn)
+	}
+	if _, ok := tr["vpnHeldReason"]; tr["vpn"] != "none" || ok {
+		t.Errorf("the top bar after start without: %v", tr)
+	}
+
+	e = newEnvWith(t, hold)
+	e.do(t, "POST", "/auth/setup", `{"username":"dan","password":"a-good-password"}`, nil)
+	conf, _ := json.Marshal(testVPNConf)
+	if c := e.do(t, "POST", "/vpn/configs", `{"config":`+string(conf)+`}`, nil); c != 201 {
+		t.Fatalf("add a VPN: %d", c)
+	}
+	vpn, tr = vpnAndTransfer(e)
+	if _, ok := vpn["heldReason"]; vpn["state"] == "held" || vpn["state"] == "none" || ok {
+		t.Errorf("after adding a VPN: %v", vpn)
+	}
+	if _, ok := tr["vpnHeldReason"]; tr["vpn"] == "held" || ok {
+		t.Errorf("the top bar after adding a VPN: %v", tr)
+	}
+
+	// The setting off: a new install runs without a VPN, as always.
+	e = newEnv(t)
+	e.do(t, "POST", "/auth/setup", `{"username":"dan","password":"a-good-password"}`, nil)
+	vpn, tr = vpnAndTransfer(e)
+	if _, ok := vpn["heldReason"]; vpn["state"] != "none" || ok || tr["vpn"] != "none" {
+		t.Errorf("a new install without the setting: %v %v", vpn, tr)
 	}
 }
 

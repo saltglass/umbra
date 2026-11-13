@@ -55,6 +55,8 @@ type Host struct {
 	tuneVPN func(*engine.VPNOptions)
 	// loopbackOnly: development (UMBRA_LOOPBACK_ONLY); see KeepToLoopback.
 	loopbackOnly bool
+	// holdUntilVPN: UMBRA_HOLD_UNTIL_VPN (the Mac app); see HoldUntilVPN.
+	holdUntilVPN bool
 
 	mu  sync.Mutex
 	eng *engine.Engine
@@ -95,6 +97,30 @@ func (h *Host) KeepToLoopback() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.network, h.loopbackOnly = engine.LoopbackNetwork{}, true
+}
+
+// HoldUntilVPN keeps the engine held while no VPN is saved and the person
+// has never chosen "Start without VPN" (UMBRA_HOLD_UNTIL_VPN, for the Mac
+// app): a new install then touches no network until a VPN is set up or the
+// person says to go on without one. Call it before the engine first
+// starts, so its very first start is already held.
+func (h *Host) HoldUntilVPN() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.holdUntilVPN = true
+}
+
+// heldReason says why the engine is held (HeldVPNRemoved, ...), or "" when
+// it isn't, from what the settings last asked, so it answers even before
+// the engine has started.
+func (h *Host) heldReason() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	plan, _ := planFor(h.want.VPN, h.holdUntilVPN)
+	if !plan.hold {
+		return ""
+	}
+	return plan.reason
 }
 
 // NewHost makes a host that keeps the engine's records in dataDir/engine.
@@ -191,7 +217,7 @@ func minutesGoal(v *int, unset int64) int64 {
 func (h *Host) Apply(w Wanted) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	plan, cfgVPN := planFor(w.VPN)
+	plan, cfgVPN := planFor(w.VPN, h.holdUntilVPN)
 	cfg := h.config(w, plan)
 	h.want, h.folder = w, cfg.Folder
 	if h.eng != nil {
@@ -228,7 +254,11 @@ func (h *Host) Apply(w Wanted) {
 	if plan.mode == modeVPN {
 		h.logger.Info("the engine is running behind the VPN", "folder", cfg.Folder)
 	} else {
-		h.logger.Info("the engine is running", "port", eng.Port(), "folder", cfg.Folder, "held", plan.hold)
+		attrs := []any{"port", eng.Port(), "folder", cfg.Folder, "held", plan.hold}
+		if plan.reason == HeldNoVPNYet {
+			attrs = append(attrs, "why", "no VPN set up yet (UMBRA_HOLD_UNTIL_VPN)")
+		}
+		h.logger.Info("the engine is running", attrs...)
 	}
 }
 

@@ -10,6 +10,7 @@ import type { Transfer } from "@/hooks/feed";
 import { useVersion } from "@/hooks/system";
 import { useSlowMode } from "@/hooks/torrents";
 import { speed } from "@/lib/format";
+import { heldWords } from "@/lib/held";
 import { cn } from "@/lib/utils";
 import { SpeedPopover, VpnPopover } from "./Popovers";
 
@@ -141,7 +142,10 @@ export function VpnIndicator({
   ...props
 }: { transfer?: Transfer; compact?: boolean } & React.ComponentProps<"button">) {
   const state = transfer?.vpn ?? "none";
-  const look = vpnLooks[state];
+  const look =
+    state === "held"
+      ? { ...vpnLooks.held, label: heldWords(transfer?.vpnHeldReason).title }
+      : vpnLooks[state];
   const ip = state === "connected" ? transfer?.vpnIp : undefined;
   return (
     <button

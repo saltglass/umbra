@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Banner } from "@/components/ui/notice";
 import type { Transfer } from "@/hooks/feed";
 import { bytes } from "@/lib/format";
+import { heldWords } from "@/lib/held";
 
 /**
  * Problems affecting everything, under the top bar: the engine unable to
@@ -46,7 +47,7 @@ export function Banners({
       <Banner tone="bad">
         <span className="min-w-0 flex-1">
           {vpn === "held"
-            ? "The VPN was removed: all torrents are stopped until you choose to start without it."
+            ? heldWords(transfer?.vpnHeldReason).banner
             : "VPN is down: all torrents are stopped until it reconnects."}
         </span>
         <Button

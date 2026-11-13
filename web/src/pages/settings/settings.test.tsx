@@ -115,6 +115,67 @@ describe("Settings → VPN", () => {
     await waitFor(() => expect(calls.some((c) => c.key === "POST /vpn/start-without")).toBe(true));
   });
 
+  it("words a new install held until a VPN as 'no VPN yet', never 'removed'", async () => {
+    const calls = fakeServer({
+      "GET /vpn": () => ({
+        status: 200,
+        body: {
+          state: "held",
+          heldReason: "noVpnYet",
+          message:
+            "No VPN is set up yet, so nothing runs until you add one or choose to start without one.",
+          configured: false,
+          saved: [],
+          failover: { enabled: false, minutes: 5 },
+        },
+      }),
+      "POST /vpn/start-without": () => ({ status: 204 }),
+    });
+    render(<VpnPage />, { wrapper });
+    expect(await screen.findByText("Held: no VPN yet")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Torrents are held because no VPN is set up yet. Your real IP address will be visible to peers.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/VPN removed|VPN was removed/)).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Start without VPN" }));
+    await waitFor(() => expect(calls.some((c) => c.key === "POST /vpn/start-without")).toBe(true));
+  });
+
+  it("titles an unusable saved VPN truthfully and offers no Start without VPN", async () => {
+    fakeServer({
+      "GET /vpn": () => ({
+        status: 200,
+        body: {
+          state: "held",
+          heldReason: "vpnUnusable",
+          message: "The saved VPN's config can't be read.",
+          configured: true,
+          saved: [],
+          failover: { enabled: false, minutes: 5 },
+        },
+      }),
+    });
+    render(<VpnPage />, { wrapper });
+    expect(await screen.findByText("Held: VPN can't be used")).toBeInTheDocument();
+    expect(screen.getByText("The saved VPN's config can't be read.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start without VPN" })).toBeNull();
+    expect(screen.queryByText(/VPN removed|VPN was removed/)).toBeNull();
+  });
+
+  it("still says the VPN was removed when it was", async () => {
+    fakeServer({
+      "GET /vpn": () => ({
+        status: 200,
+        body: { state: "held", heldReason: "vpnRemoved", configured: false, saved: [] },
+      }),
+    });
+    render(<VpnPage />, { wrapper });
+    expect(await screen.findByText("Held: VPN removed")).toBeInTheDocument();
+    expect(screen.getByText(/Torrents are held because the VPN was removed/)).toBeInTheDocument();
+  });
+
   it("shows the tunnel's addresses, and no Start without VPN while connected", async () => {
     fakeServer({
       "GET /vpn": () => ({

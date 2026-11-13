@@ -159,6 +159,7 @@ func (h *Handlers) GetVpn(w http.ResponseWriter, r *http.Request, params gen.Get
 		return &t
 	}
 	out.Message = str(st.Message)
+	out.HeldReason = heldReasonOut(st.HeldReason)
 	if st.VPNIP != nil {
 		out.VpnIp = &st.VPNIP.IP
 	}
@@ -171,6 +172,15 @@ func (h *Handlers) GetVpn(w http.ResponseWriter, r *http.Request, params gen.Get
 	}
 	out.LastHandshake, out.Since, out.CheckedAt = tm(st.LastHandshake), tm(st.Since), tm(st.CheckedAt)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// heldReasonOut is why the engine is held, for the API (nil unless held).
+func heldReasonOut(reason string) *gen.VpnHeldReason {
+	if reason == "" {
+		return nil
+	}
+	r := gen.VpnHeldReason(reason)
+	return &r
 }
 
 // vpnProfilesOut is the saved VPNs as the API shows them: summaries only,

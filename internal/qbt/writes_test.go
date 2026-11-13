@@ -392,3 +392,25 @@ func TestSeedGoalsAsQBittorrentSaysThem(t *testing.T) {
 		t.Errorf("preferences: enabled %v, ratio %v, seeding enabled %v, act %v", prefs["max_ratio_enabled"], prefs["max_ratio"], prefs["max_seeding_time_enabled"], prefs["max_ratio_act"])
 	}
 }
+
+// An app's add-by-address while the engine is held (here: the last VPN
+// was removed) fetches nothing: the held engine has no VPN, so the fetch
+// would go out on the computer's real address. The app is told it failed.
+func TestHeldAddByAddressFetchesNothing(t *testing.T) {
+	e := newEnv(t)
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		_, _ = w.Write([]byte("d4:infod4:name1:xee"))
+	}))
+	defer srv.Close()
+	held := torrents.WantedFrom(e.settings)
+	held.VPN = settings.VPN{Held: true}
+	e.torrents.Apply(held)
+	if code, body := e.post(t, "/torrents/add", url.Values{"urls": {srv.URL + "/x.torrent"}}); code != 409 {
+		t.Errorf("add while held: %d %s", code, body)
+	}
+	if asked != 0 {
+		t.Error("the address was fetched while held")
+	}
+}

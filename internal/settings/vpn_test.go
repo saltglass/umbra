@@ -133,6 +133,46 @@ func TestEditingASavedVPN(t *testing.T) {
 }
 
 // Removing the VPN in use puts the next in use; removing the last holds.
+// "Start without VPN" is remembered across restarts, whether or not a VPN
+// was ever saved: it is what UMBRA_HOLD_UNTIL_VPN reads to know the person
+// chose to run without one. A new install, and one stored before the
+// record existed, has made no such choice.
+func TestTheChoiceToRunWithoutAVPNIsRemembered(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "umbra.db")
+	s, db := open(t, path, key)
+	ctx := context.Background()
+	if v := s.VPN(); v.ChoseNoVPN || v.Held || v.HasVPN() {
+		t.Fatalf("a new install: %+v", v)
+	}
+	// A setting saved by an older Umbra (no record of the choice) reads as
+	// "never chosen".
+	if _, err := db.DB.NewRaw(`INSERT INTO settings (key, value, updated_at) VALUES ('vpn', '{"held":false,"failover":false,"failoverMinutes":5}', CURRENT_TIMESTAMP)`).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	s, db = open(t, path, key)
+	if v := s.VPN(); v.ChoseNoVPN || v.Held {
+		t.Errorf("stored by an older Umbra: %+v", v)
+	}
+	if err := s.StartWithoutVPN(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v := s.VPN(); !v.ChoseNoVPN || v.Held {
+		t.Errorf("after start without: %+v", v)
+	}
+	db.Close()
+	s, db = open(t, path, key)
+	defer db.Close()
+	if v := s.VPN(); !v.ChoseNoVPN || v.Held {
+		t.Errorf("after a restart: %+v", v)
+	}
+	// Adding and removing a VPN later holds again (Held), as it always has.
+	_ = s.RemoveVPN(ctx, mustAdd(t, s, "A", wgConfig, 0).ID)
+	if v := s.VPN(); !v.Held {
+		t.Errorf("removing the last VPN must hold: %+v", v)
+	}
+}
+
 func TestRemovingSavedVPNs(t *testing.T) {
 	s, db := open(t, filepath.Join(t.TempDir(), "umbra.db"), key)
 	defer db.Close()

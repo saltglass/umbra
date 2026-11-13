@@ -323,6 +323,7 @@ func toTransfer(t torrents.Transfer) gen.Transfer {
 		DownSpeed: t.Down, UpSpeed: t.Up, DownLimit: t.DownLimit, UpLimit: t.UpLimit, SlowMode: t.SlowMode,
 		SessionDownloaded: t.SessionDown, SessionUploaded: t.SessionUp, FreeSpace: t.FreeSpace,
 		Incoming: t.Incoming, DhtNodes: t.DHTNodes, Vpn: gen.VpnState(t.VPN), LowSpace: t.LowSpace,
+		VpnHeldReason: heldReasonOut(t.VPNHeldReason),
 	}
 	if t.VPNIP != "" {
 		ip := t.VPNIP

@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { errorText, speedQuery, useSlowMode, vpnQuery } from "@/hooks/torrents";
+import { heldWords } from "@/lib/held";
 import { cn } from "@/lib/utils";
 
 type Speed = components["schemas"]["SpeedSettings"];
@@ -164,7 +165,8 @@ const ago = (iso?: string) => {
 /**
  * The VPN's details (the design's VPN popovers): when connected, the
  * address peers see, the real one (not exposed) and the last handshake;
- * when the VPN was removed, the choice to start without it.
+ * when held (the VPN was removed, or none is set up yet), the choice to
+ * add one or start without it.
  */
 export function VpnPopover({ trigger }: { trigger: ReactNode }) {
   const qc = useQueryClient();
@@ -233,23 +235,26 @@ export function VpnPopover({ trigger }: { trigger: ReactNode }) {
           </>
         ) : state === "held" ? (
           <>
-            <Head tone="bad" title="Held: VPN removed" />
+            <Head tone="bad" title={heldWords(vpn.heldReason).title} />
             <p className="m-0 text-[12.5px] leading-normal text-fg-2">
-              The VPN config was removed, so torrents are held and your real IP is never exposed.
+              {heldWords(vpn.heldReason).detail}
             </p>
             <div className="mt-3 flex gap-1.5">
               <Button variant="primary" asChild>
                 <Link to="/settings/vpn" onClick={() => setOpen(false)}>
-                  Upload a config
+                  {vpn.heldReason === "vpnUnusable" ? "VPN settings" : "Upload a config"}
                 </Link>
               </Button>
-              <Button
-                variant="dangerGhost"
-                onClick={() => startWithout.mutate()}
-                disabled={startWithout.isPending}
-              >
-                Start without VPN
-              </Button>
+              {/* Not offered where it does nothing (a saved VPN that can't be used). */}
+              {heldWords(vpn.heldReason).startWithout !== null && (
+                <Button
+                  variant="dangerGhost"
+                  onClick={() => startWithout.mutate()}
+                  disabled={startWithout.isPending}
+                >
+                  Start without VPN
+                </Button>
+              )}
             </div>
           </>
         ) : state === "none" ? (
