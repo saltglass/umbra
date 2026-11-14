@@ -213,3 +213,51 @@ func TestSwitchingWaitsForTheEngine(t *testing.T) {
 		t.Error("switched away from a VPN the engine hasn't started yet")
 	}
 }
+
+// The computer sleeps for hours with switching on (the Mac's lid closed
+// overnight). Asleep is not down: the hours don't count towards the wait,
+// because switching's clock (like Go's on macOS) stops during sleep and it
+// only counts from when the kill switch says down. On waking, the VPN in use
+// gets a new session within seconds, and is kept.
+func TestALongSleepIsNotALongOutage(t *testing.T) {
+	r := newFailoverRig(t)
+	r.add("A", r.good(), 0)
+	r.add("B", r.good(), 0)
+	if err := r.st.SetVPNFailover(context.Background(), true, 1); err != nil {
+		t.Fatal(err)
+	}
+	r.apply()
+	waitHostState(t, r.s.Host, VPNConnected, 15*time.Second)
+	r.after(0)
+
+	// Asleep: the server forgets the session, the calendar moves on 9 hours,
+	// and switching's own clock doesn't move.
+	r.w.server.Stop()
+	r.w.server.Start()
+	r.w.slept.Add(int64(9 * time.Hour))
+
+	// Awake: switching keeps looking, its clock in step with the real one,
+	// while the tunnel makes a new session.
+	sawDown := false
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		r.after(100 * time.Millisecond)
+		if r.inUse() != "A" {
+			t.Fatalf("switched to %s on waking", r.inUse())
+		}
+		if r.s.State() != VPNConnected {
+			sawDown = true
+		} else if sawDown {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !sawDown {
+		t.Error("after 9 hours asleep the VPN never stopped saying connected")
+	}
+	waitHostState(t, r.s.Host, VPNConnected, 5*time.Second)
+	r.after(failoverEvery)
+	if r.inUse() != "A" || r.st.VPN().LastSwitch != nil {
+		t.Errorf("a sleep made it switch: %s in use, last switch %+v", r.inUse(), r.st.VPN().LastSwitch)
+	}
+}

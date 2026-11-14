@@ -250,8 +250,8 @@ type Status struct {
 }
 
 // Status describes the engine's protection. With a VPN it looks up the
-// addresses the world sees when they are due (see ipState); refresh asks for
-// new lookups now (at most once in 30 seconds). Without a VPN nothing is
+// addresses the world sees when they are due (see ipState); refresh looks at
+// the tunnel now and asks for new lookups now (at most once in 30 seconds). Without a VPN nothing is
 // looked up: there is no tunnel to check, and the top bar just says "No VPN".
 func (h *Host) Status(ctx context.Context, refresh bool) (Status, error) {
 	h.mu.Lock()
@@ -271,6 +271,12 @@ func (h *Host) Status(ctx context.Context, refresh bool) (Status, error) {
 	}
 	if vpn == nil {
 		return st, nil
+	}
+	if refresh {
+		// "Check again" (and the Mac app, on waking from sleep) looks at the
+		// tunnel itself now too, not only at what the last look saw (up to 5
+		// seconds ago, or from before the computer slept).
+		vpn.Refresh()
 	}
 	ips.look(ctx, refresh, ipLookups{network: network, vpn: vpn, direct: direct, tunnel: tunnel})
 	ips.fill(&st)

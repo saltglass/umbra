@@ -56,7 +56,9 @@ type vpnWorld struct {
 	directN atomic.Int64
 	clock   *fakeClock // for the address lookups
 	vpnTime *fakeClock // for the VPN
-	guard   *vpntest.GuardBind
+	// slept moves only the VPN's calendar clock: a sleep (engine.VPNOptions.Wall).
+	slept atomic.Int64
+	guard *vpntest.GuardBind
 }
 
 // fakeClock is the real time plus whatever a test has moved it forward by.
@@ -111,6 +113,7 @@ func (w *vpnWorld) host(t *testing.T, data string, nw *testNet) *Host {
 		o.Poll, o.NudgeEvery = 100*time.Millisecond, time.Second
 		o.Logger = slog.New(slog.DiscardHandler)
 		o.Now = w.vpnTime.Now
+		o.Wall = func() time.Time { return w.vpnTime.Now().Round(0).Add(time.Duration(w.slept.Load())) }
 	}
 	h.traceDirect = w.direct.URL + "/cdn-cgi/trace"
 	h.traceTunnel = "http://" + vpntest.ServerIP + "/cdn-cgi/trace"
@@ -631,4 +634,44 @@ func TestLoopbackOnlyRefusesAVPNServerElsewhere(t *testing.T) {
 	if h.State() != VPNDown || h.vpn != nil {
 		t.Errorf("state %q, VPN %v", h.State(), h.vpn)
 	}
+}
+
+// "Check again" (and the Mac app, as it wakes from sleep) looks at the
+// tunnel then, instead of answering with the last look, which can be from
+// before the computer slept. The tunnel's own looks are an hour apart here,
+// so only the ones asked for can see anything.
+func TestCheckAgainLooksAtTheTunnelNow(t *testing.T) {
+	w := newVPNWorld(t)
+	h := w.host(t, t.TempDir(), &testNet{})
+	tune := h.tuneVPN
+	h.tuneVPN = func(o *engine.VPNOptions) { tune(o); o.Poll = time.Hour }
+	h.Apply(vpnSettings(t.TempDir(), w.config()))
+	waitChecked := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			if status(t, h, true).State == want {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("checking again never said %q; the state is %q", want, h.State())
+	}
+	waitChecked(VPNConnected)
+	if got := h.State(); got != VPNConnected {
+		t.Fatalf("after the check the state is %q", got)
+	}
+
+	// Asleep for 6 hours; the server forgot the session meanwhile.
+	w.server.Stop()
+	w.server.Start()
+	w.slept.Add(int64(6 * time.Hour))
+	if got := h.State(); got != VPNConnected {
+		t.Fatalf("without a look the state already changed to %q", got)
+	}
+	if got := status(t, h, true).State; got != VPNDown {
+		t.Fatalf("checking again after a long sleep says %q, want down", got)
+	}
+	// ...and the check also asked for a new session, so it comes back.
+	waitChecked(VPNConnected)
 }

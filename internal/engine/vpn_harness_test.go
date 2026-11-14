@@ -34,12 +34,18 @@ type vpnRig struct {
 	vpn   *VPNNetwork
 	guard *vpntest.GuardBind
 	skew  *atomic.Int64
-	cfg   *WireGuardConfig
+	// wallSkew moves only the calendar clock (see sleep).
+	wallSkew *atomic.Int64
+	cfg      *WireGuardConfig
 }
 
 // jump moves the VPN's clock forward, which is how a test makes a handshake
 // old without waiting minutes for it.
 func (r *vpnRig) jump(d time.Duration) { r.skew.Add(int64(d)) }
+
+// sleep acts out the computer sleeping for d: the calendar clock moves on
+// and the awake clock doesn't, which is what Go's clock does on macOS.
+func (r *vpnRig) sleep(d time.Duration) { r.wallSkew.Add(int64(d)) }
 
 func newVPNRig(t testing.TB, text string, tune func(*VPNOptions)) *vpnRig {
 	t.Helper()
@@ -47,11 +53,14 @@ func newVPNRig(t testing.TB, text string, tune func(*VPNOptions)) *vpnRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &vpnRig{guard: vpntest.NewGuardBind(), skew: &atomic.Int64{}, cfg: cfg}
+	r := &vpnRig{guard: vpntest.NewGuardBind(), skew: &atomic.Int64{}, wallSkew: &atomic.Int64{}, cfg: cfg}
 	opts := VPNOptions{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Bind: r.guard,
 		Poll: 100 * time.Millisecond, NudgeEvery: time.Second,
 		Now: func() time.Time { return time.Now().Add(time.Duration(r.skew.Load())) },
+		Wall: func() time.Time {
+			return time.Now().Round(0).Add(time.Duration(r.skew.Load() + r.wallSkew.Load()))
+		},
 	}
 	if tune != nil {
 		tune(&opts)
