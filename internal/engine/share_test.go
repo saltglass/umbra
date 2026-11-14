@@ -76,6 +76,14 @@ func TestShareOut(t *testing.T) {
 // does reach the limit and shares it unfairly still fails, exactly as
 // before. (The sharing's arithmetic has its own exact test, TestShareOut.)
 func TestTorrentsShareTheDownloadLimit(t *testing.T) {
+	// The shares are measured over short windows, so the test needs a
+	// computer with time to spare. On the Intel runner (about one and a half
+	// cores) one torrent is starved for seconds at a time and windows read
+	// as unfair when nothing is wrong (CI runs 361 and 366). A runner that
+	// says it is slow skips it; everywhere else it runs.
+	if os.Getenv("UMBRA_SKIP_SLOW_TESTS") != "" {
+		t.Skip("this machine is too slow to judge fair shares (UMBRA_SKIP_SLOW_TESTS is set)")
+	}
 	const limitKBs = 900
 	var cs []*content
 	for _, name := range []string{"Share.A.2020", "Share.B.2020", "Share.C.2020"} {
