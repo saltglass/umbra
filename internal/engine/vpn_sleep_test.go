@@ -99,3 +99,67 @@ func TestVPNAfterTheComputerSleeps(t *testing.T) {
 		}
 	}
 }
+
+// downWithIdleKeys brings a rig to the state Dan's Mac woke into on
+// 2026-11-14 (33 seconds to reconnect): the VPN reads down, the server has
+// forgotten the session, and the client's WireGuard holds keys it thinks
+// are fresh, so with nothing let through it never tries a new handshake by
+// itself. The usual nudge is a minute away. Returns the generation then.
+func downWithIdleKeys(t *testing.T) (*tunnelWorld, *vpnRig, uint64) {
+	t.Helper()
+	w := newTunnelWorld(t)
+	rig := newVPNRig(t, w.config(), func(o *VPNOptions) { o.NudgeEvery = time.Minute })
+	waitState(t, rig.vpn, VPNConnected, 15*time.Second)
+	w.server.Stop()
+	w.server.Start()
+	rig.jump(200 * time.Second) // the handshake grows old (awake time)
+	st := waitState(t, rig.vpn, VPNDown, 5*time.Second)
+	// Proof that nothing else would bring it back soon.
+	time.Sleep(3500 * time.Millisecond)
+	if got := rig.vpn.Status(); got.State != VPNDown || got.Generation != st.Generation {
+		t.Fatalf("it came back by itself (%s); the test no longer acts out the problem", got.State)
+	}
+	return w, rig, st.Generation
+}
+
+// The computer sleeps and wakes while the VPN is down: Umbra asks for a new
+// handshake at its first look after waking, every time, instead of waiting
+// for the usual nudge.
+func TestVPNReconnectsAtOnceWhenTheComputerWakesWhileDown(t *testing.T) {
+	_, rig, gen := downWithIdleKeys(t)
+	rig.sleep(time.Hour)
+	eventuallyWithin(t, 3*time.Second, "a new session on waking", func() bool {
+		st := rig.vpn.Status()
+		return st.State == VPNConnected && st.Generation > gen
+	})
+}
+
+// "Check again" (the Mac app asks it on waking, and every few seconds until
+// the VPN has settled) asks for a new handshake now while the VPN is down.
+// Nothing reads connected before the server has answered.
+func TestVPNCheckAgainWhileDownAsksForANewHandshake(t *testing.T) {
+	w, rig, gen := downWithIdleKeys(t)
+	// With the server gone, checking again can't make it read connected.
+	w.server.Stop()
+	rig.vpn.Refresh()
+	time.Sleep(time.Second)
+	if st := rig.vpn.Status(); st.State != VPNDown || rig.vpn.Usable() {
+		t.Fatalf("with the server gone, checking again gave %s (usable %v)", st.State, rig.vpn.Usable())
+	}
+	if _, err := rig.vpn.Dial(context.Background(), "tcp", vpntest.ServerIP+":80"); !errors.Is(err, ErrVPNDown) {
+		t.Errorf("Dial while down: %v", err)
+	}
+	// The server is back: the next check (at least 3 seconds after the last
+	// one) brings the VPN back at once.
+	w.server.Start()
+	time.Sleep(refreshNudgeGap)
+	rig.vpn.Refresh()
+	eventuallyWithin(t, 3*time.Second, "a new session after checking again", func() bool {
+		rig.vpn.Refresh() // as the app does; the gap keeps it to one try in 3 s
+		st := rig.vpn.Status()
+		return st.State == VPNConnected && st.Generation > gen
+	})
+	if v := rig.guard.Violations(); v != 0 {
+		t.Errorf("WireGuard's socket sent beyond the VPN server %d times", v)
+	}
+}

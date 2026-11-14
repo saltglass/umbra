@@ -74,6 +74,12 @@ const (
 	// closeSettle is how long the tunnel's network gets to go quiet before it
 	// is closed (see Close).
 	closeSettle = 250 * time.Millisecond
+	// wakeGap: when the calendar has moved on this much more than the awake
+	// clock between two looks, the computer slept in between (see poll).
+	wakeGap = 10 * time.Second
+	// refreshNudgeGap is the least time between two new handshakes asked for
+	// by "Check again" (see Refresh).
+	refreshNudgeGap = 3 * time.Second
 )
 
 // VPNOptions are the knobs of a VPNNetwork. Everything has a default; tests
@@ -170,6 +176,8 @@ type VPNNetwork struct {
 	// sleptFor is the handshake that went stale while the computer slept and
 	// was already answered with a new one (see poll), so it is done once.
 	sleptFor time.Time
+	// When the last look was, by each clock (to notice a sleep between two).
+	lookedAt, lookedAtWall time.Time
 }
 
 // NewVPN starts a tunnel for cfg. It returns at once: the tunnel is Connecting
@@ -394,22 +402,33 @@ func (v *VPNNetwork) poll() {
 		v.hsSeenWall = v.opts.Wall()
 		v.hsBase = max(time.Since(hs), 0)
 	}
-	state := v.stateAt(now, v.opts.Wall())
+	wall := v.opts.Wall()
+	state := v.stateAt(now, wall)
+	// The computer slept since the last look: the calendar moved on far more
+	// than the awake clock.
+	woke := !v.lookedAt.IsZero() && wall.Sub(v.lookedAtWall)-now.Sub(v.lookedAt) >= wakeGap
+	v.lookedAt, v.lookedAtWall = now, wall
 	// The handshake is old by the calendar but not by the awake clock: the
 	// computer slept (or its clock jumped ahead). The VPN server's clock kept
 	// going, so it has thrown the session away; wireguard-go's clock stopped
-	// too, so it would go on using it. Ask for a new handshake at once instead
-	// of waiting for the usual nudge.
-	slept := state != VPNConnected && v.freshAwake(now) && !v.sleptFor.Equal(v.status.LastHandshake)
-	if slept {
+	// too, so it would go on using it.
+	expired := state != VPNConnected && v.freshAwake(now) && !v.sleptFor.Equal(v.status.LastHandshake)
+	if expired {
 		v.sleptFor = v.status.LastHandshake
 	}
 	v.mu.Unlock()
 	v.setState(state, "")
-	if slept {
-		v.logger.Info("the computer was asleep and the VPN's session ran out; reconnecting now")
+	// Either way, ask for a new handshake at once instead of waiting for the
+	// usual nudge. After every wake, not only the first: wireguard-go may
+	// hold keys it thinks are fresh (its clock stopped too) and, with
+	// nothing allowed through, never try again by itself. A Mac can wake
+	// briefly with the lid shut (a "dark wake"), spend the first try there,
+	// and sleep again (Dan's test, 2026-11-14: 33 s to reconnect).
+	nudgeNow := state != VPNConnected && (woke || expired)
+	if nudgeNow {
+		v.logger.Info("the computer was asleep and the VPN isn't connected; reconnecting now")
 	}
-	v.nudge(state, slept)
+	v.nudge(state, nudgeNow)
 }
 
 // stateAt works out the state from what the poller has seen. The caller holds
@@ -547,8 +566,21 @@ func (v *VPNNetwork) Status() VPNStatus {
 	return st
 }
 
-// Refresh looks at the tunnel now instead of at the next beat.
-func (v *VPNNetwork) Refresh() { v.poll() }
+// Refresh looks at the tunnel now instead of at the next beat ("Check
+// again", and the Mac app as it wakes). If the tunnel isn't connected it
+// also asks for a new handshake now, at most every few seconds, instead of
+// at the next nudge. It never makes the tunnel read as connected: only a
+// handshake the server answered does that.
+func (v *VPNNetwork) Refresh() {
+	v.poll()
+	v.mu.Lock()
+	s := v.status.State
+	due := !v.closed && s != VPNConnected && v.opts.Now().Sub(v.nudgedAt) >= refreshNudgeGap
+	v.mu.Unlock()
+	if due {
+		v.nudge(s, true)
+	}
+}
 
 // SetLeak says the address peers would see is the computer's own, which the
 // IP check found out. The tunnel then counts as down until a later check says
