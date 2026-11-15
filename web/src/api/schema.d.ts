@@ -580,9 +580,12 @@ export interface paths {
          *     settings), the engine's torrent records and which pieces are good,
          *     and the .torrent files; not the downloaded files. Stored passwords
          *     stay encrypted with the secret key, which isn't in it. Put back with
-         *     `umbra restore <file>` into an empty data folder. Only for someone
-         *     signed in with their account: the API key and the bypass list
-         *     aren't enough, since the file holds the accounts.
+         *     `umbra restore <file>` into an empty data folder, or
+         *     `umbra restore --replace <file>` over a stopped Umbra. Only for
+         *     someone signed in with their account, or the app that started
+         *     Umbra (its launch token, over loopback), which can already read
+         *     the whole data folder: the API key and the bypass list aren't
+         *     enough, since the file holds the accounts.
          */
         get: operations["downloadBackup"];
         put?: never;
@@ -3303,7 +3306,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Signed in another way than with the account. */
+            /** @description Let in by the API key or the bypass list, not the account or the launch token. */
             403: {
                 headers: {
                     [name: string]: unknown;

@@ -58,9 +58,9 @@ func TestLaunchTokenBeforeAnyAccount(t *testing.T) {
 	if c := e.do(t, "POST", "/auth/password", `{"currentPassword":"a","newPassword":"another-good-password"}`, &er, launch...); c != 400 || er["code"] != "no_account" {
 		t.Errorf("change password: %d %v", c, er)
 	}
-	er = nil
-	if c := e.do(t, "GET", "/system/backup", "", &er, launch...); c != 403 || er["code"] != "account_needed" {
-		t.Errorf("backup: %d %v", c, er)
+	// A backup it can have (see TestDownloadBackupByIdentity).
+	if c := e.do(t, "GET", "/system/backup", "", nil, launch...); c != 200 {
+		t.Errorf("backup: %d", c)
 	}
 
 	// Creating the account still works, and then the token still does.

@@ -121,3 +121,67 @@ func TestRestore(t *testing.T) {
 		t.Errorf("no file: %d", code)
 	}
 }
+
+// umbra restore --replace (the Mac app's restore) restores over a stopped
+// Umbra and says where the data from before is kept; it refuses, changing
+// nothing, when the secret key there can't read the backup's passwords.
+func TestRestoreReplace(t *testing.T) {
+	ctx := context.Background()
+	src := t.TempDir()
+	app, err := openApp(ctx, config.Config{DataDir: src}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := engine.Open(engine.Config{DataDir: src, Folder: t.TempDir(), ListenHost: "127.0.0.1", Network: engine.LoopbackNetwork{}, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "umbra-backup.tar.gz")
+	f, err := os.Create(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.Write(ctx, f, app.db, eng, filepath.Join(src, "backups"), "v-test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	_ = eng.Close(ctx)
+	_ = app.db.Close()
+
+	replace := func(dir string, args ...string) (int, string) {
+		t.Setenv("UMBRA_DATA_DIR", dir)
+		t.Setenv("UMBRA_SECRET_KEY", "")
+		var out, errOut bytes.Buffer
+		code := run(append([]string{"restore"}, args...), &out, &errOut)
+		return code, out.String() + errOut.String()
+	}
+	if code, out := replace(src, "--replace", file); code != 0 || !strings.Contains(out, "Restored the settings") || !strings.Contains(out, "kept in "+filepath.Join(src, "before-restore-")) {
+		t.Errorf("over its own Umbra: %d %s", code, out)
+	}
+
+	// Another Umbra, with its own secret key.
+	other := t.TempDir()
+	otherApp, err := openApp(ctx, config.Config{DataDir: other}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = otherApp.db.Close()
+	entries := func(dir string) int { e, _ := os.ReadDir(dir); return len(e) }
+	n := entries(other)
+	if code, out := replace(other, "--replace", file); code != 1 || !strings.Contains(out, "another secret key") {
+		t.Errorf("another key: %d %s", code, out)
+	}
+	if entries(other) != n {
+		t.Error("a refused restore changed the data folder")
+	}
+	_ = os.Remove(filepath.Join(other, secrets.KeyFileName))
+	if code, out := replace(other, "--replace", file); code != 1 || !strings.Contains(out, "no secret key") {
+		t.Errorf("no key: %d %s", code, out)
+	}
+
+	for _, args := range [][]string{{"--replace"}, {"--force", file}, {"--replace", file, "more"}} {
+		if code, _ := replace(other, args...); code != 2 {
+			t.Errorf("%v: %d, want 2", args, code)
+		}
+	}
+}

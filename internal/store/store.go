@@ -134,6 +134,22 @@ func (s *Store) Migrate(ctx context.Context, backupDir string) (MigrateResult, e
 	return res, nil
 }
 
+// Versions says which schema version the database is at, and the newest
+// one this Umbra knows. It changes nothing. A database at a newer version
+// than this Umbra knows was made by a newer Umbra (restoring a backup
+// checks this, as such a database can't be read safely here).
+func (s *Store) Versions(ctx context.Context) (current, latest int64, err error) {
+	p, err := goose.NewProvider(goose.DialectSQLite3, s.DB.DB, s.migrations)
+	if err != nil {
+		return 0, 0, err
+	}
+	current, latest, err = p.GetVersions(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("read schema version: %w", err)
+	}
+	return current, latest, nil
+}
+
 // CopyTo writes a consistent copy of the database to path (which mustn't
 // exist yet) with VACUUM INTO, safe while the database is in use. For
 // System → Backup.

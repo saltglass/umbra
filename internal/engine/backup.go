@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
+	"go.etcd.io/bbolt"
 )
 
 // The engine's part of a backup (System → Backup): its torrent records,
@@ -102,6 +104,29 @@ func (e *Engine) Backup(add func(name string, data []byte) error) error {
 		return err
 	}
 	return add(BackupPieces, b)
+}
+
+// ErrInUse means an Umbra has the data folder's torrent records open: it
+// is still running.
+var ErrInUse = errors.New("a running Umbra is using this data folder: stop it first")
+
+// CheckNotInUse fails with ErrInUse while a running engine has dataDir's
+// torrent records open. A running engine holds a lock on its records file
+// (engine/state.db) for as long as it is open, so this asks for that lock
+// briefly, reading only. A folder whose engine has never run passes.
+func CheckNotInUse(dataDir string) error {
+	path := filepath.Join(dataDir, "engine", "state.db")
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	db, err := bbolt.Open(path, 0o600, &bbolt.Options{Timeout: 500 * time.Millisecond, ReadOnly: true})
+	if errors.Is(err, bbolt.ErrTimeout) {
+		return ErrInUse
+	}
+	if err != nil {
+		return fmt.Errorf("can't open Umbra's records: %w", err)
+	}
+	return db.Close()
 }
 
 // Restore puts the engine's files from a backup into a data folder whose

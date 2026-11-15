@@ -1,5 +1,6 @@
 // Package backup makes and restores a backup of an Umbra (System → Backup,
-// `umbra restore`): one .tar.gz file holding the settings database (with
+// `umbra restore`, and `umbra restore --replace` for the Mac app): one
+// .tar.gz file holding the settings database (with
 // the accounts, sessions and settings), the engine's torrent records and
 // which pieces are good, and the .torrent files. The downloaded files
 // themselves aren't in it.
@@ -19,6 +20,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/saltglass/umbra/internal/config"
@@ -127,8 +130,9 @@ type Restored struct {
 
 // Restore puts a backup into dataDir, which must hold no Umbra yet (no
 // settings database, no torrent records). On any problem nothing is left
-// behind in it.
-func Restore(dataDir string, r io.Reader) (Restored, error) {
+// behind in it. version is this Umbra's own: a backup made by a newer one
+// is refused (see checkVersions).
+func Restore(dataDir string, r io.Reader, version string) (Restored, error) {
 	dbPath := filepath.Join(dataDir, databaseName)
 	if _, err := os.Stat(dbPath); err == nil {
 		return Restored{}, fmt.Errorf("%s already has an Umbra in it (%s): restore into an empty data folder", dataDir, databaseName)
@@ -145,7 +149,11 @@ func Restore(dataDir string, r io.Reader) (Restored, error) {
 		return Restored{}, errors.New("this isn't one of Umbra's backups (not a .tar.gz file)")
 	}
 	tmpDB := dbPath + ".restoring"
-	defer func() { _ = os.Remove(tmpDB) }()
+	defer func() {
+		for _, p := range []string{tmpDB, tmpDB + "-wal", tmpDB + "-shm"} {
+			_ = os.Remove(p)
+		}
+	}()
 	var m *manifest
 	haveDB := false
 	tr := tar.NewReader(gz)
@@ -185,6 +193,9 @@ func Restore(dataDir string, r io.Reader) (Restored, error) {
 	if m == nil || !haveDB {
 		return Restored{}, errors.New("this isn't one of Umbra's backups, or it's cut short (no manifest or settings database)")
 	}
+	if err := checkVersions(tmpDB, m.Version, version); err != nil {
+		return Restored{}, err
+	}
 	n, err := eng.Finish()
 	if err != nil {
 		_ = os.RemoveAll(filepath.Join(dataDir, "engine"))
@@ -207,4 +218,70 @@ func writeFrom(path string, r io.Reader) error {
 		return fmt.Errorf("the backup is damaged or cut short: %w", err)
 	}
 	return f.Close()
+}
+
+// checkVersions refuses a backup this Umbra can't safely read: one whose
+// settings database isn't a database, has no schema at all, or is at a
+// newer schema version than this Umbra knows (made by a newer Umbra, which
+// may store things this one would misread). As a second check, a backup
+// whose manifest names a newer release than this one (by its x.y.z) is
+// refused too. Versions that aren't x.y.z (such as "dev") are compared by
+// the schema alone.
+func checkVersions(dbPath, made, own string) error {
+	ctx := context.Background()
+	db, err := store.Open(ctx, dbPath)
+	if err != nil {
+		return fmt.Errorf("the backup's settings database is damaged: %w", err)
+	}
+	current, latest, err := db.Versions(ctx)
+	_ = db.Close()
+	switch {
+	case err != nil:
+		return fmt.Errorf("the backup's settings database is damaged: %w", err)
+	case current < 1:
+		return errors.New("the backup's settings database is empty: it isn't one of Umbra's backups")
+	case current > latest:
+		return fmt.Errorf("this backup was made by a newer Umbra (%s): its settings database is version %d, and this Umbra (%s) reads up to %d. Use Umbra %s or newer to restore it", made, current, own, latest, made)
+	}
+	if newerRelease(made, own) {
+		return fmt.Errorf("this backup was made by a newer Umbra (%s) than this one (%s). Use Umbra %s or newer to restore it", made, own, made)
+	}
+	return nil
+}
+
+// newerRelease says whether release a is newer than b, by their x.y.z
+// (a leading "v" and anything after the third number, such as
+// "-28-g9866b79", are ignored). False when either isn't x.y.z.
+func newerRelease(a, b string) bool {
+	x, okA := releaseNumbers(a)
+	y, okB := releaseNumbers(b)
+	if !okA || !okB {
+		return false
+	}
+	for i := range x {
+		if x[i] != y[i] {
+			return x[i] > y[i]
+		}
+	}
+	return false
+}
+
+func releaseNumbers(v string) ([3]int, bool) {
+	var out [3]int
+	v = strings.TrimPrefix(v, "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
 }

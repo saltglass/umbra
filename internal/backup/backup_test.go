@@ -141,7 +141,7 @@ func TestABackupRestoresIntoAnEmptyDataFolder(t *testing.T) {
 	old.close()
 
 	dir := t.TempDir()
-	res, err := Restore(dir, &b)
+	res, err := Restore(dir, &b, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestRestoreRefusesAndLeavesNothing(t *testing.T) {
 	if err := Write(context.Background(), &b, used.db, used.eng, t.TempDir(), "v", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Restore(used.dir, bytes.NewReader(b.Bytes())); err == nil || !strings.Contains(err.Error(), "empty data folder") {
+	if _, err := Restore(used.dir, bytes.NewReader(b.Bytes()), "test"); err == nil || !strings.Contains(err.Error(), "empty data folder") {
 		t.Errorf("a folder in use: %v", err)
 	}
 
@@ -190,7 +190,7 @@ func TestRestoreRefusesAndLeavesNothing(t *testing.T) {
 		"damaged records": tarGz(t, map[string]string{"manifest.json": `{"format":1}`, "umbra.db": "x", "engine/records.json": "{"}),
 	} {
 		dir := t.TempDir()
-		if _, err := Restore(dir, bytes.NewReader(data)); err == nil {
+		if _, err := Restore(dir, bytes.NewReader(data), "test"); err == nil {
 			t.Errorf("%s: restored", name)
 		}
 		if left, _ := os.ReadDir(dir); len(left) != 0 {

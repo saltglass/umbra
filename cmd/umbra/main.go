@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -51,6 +52,13 @@ Commands:
   restore <file>
                Put a backup (System → Backup in the web UI) into an empty
                data folder; then start Umbra as usual
+  restore --replace <file>
+               Replace this data folder's settings and torrent list with a
+               backup's (Umbra must be stopped). All or nothing: the file
+               is checked in full first, and the data from before is kept
+               in before-restore-<date and time> inside the data folder.
+               Refused if the secret key here can't read the backup's
+               passwords. Downloaded files aren't touched
   healthcheck  Exit 0 if the local server answers /ping, 1 otherwise
   version      Print the version
 
@@ -446,10 +454,17 @@ This password is not shown again.
 }
 
 // restore puts a backup into the (empty) data folder, and says whether the
-// secret key there can read the passwords stored in it.
+// secret key there can read the passwords stored in it. With --replace it
+// restores over the Umbra already there instead (see backup.Replace); that
+// is how the Mac app restores, with its helper stopped.
 func restore(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 1 {
-		_, _ = fmt.Fprint(stderr, "usage: umbra restore <backup file>\n")
+	replace := false
+	if len(args) > 0 && args[0] == "--replace" {
+		replace = true
+		args = slices.Delete(slices.Clone(args), 0, 1)
+	}
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		_, _ = fmt.Fprint(stderr, "usage: umbra restore [--replace] <backup file>\n")
 		return 2
 	}
 	cfg, ok := loadConfig(stderr)
@@ -462,7 +477,10 @@ func restore(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer func() { _ = f.Close() }()
-	res, err := backup.Restore(cfg.DataDir, f)
+	if replace {
+		return restoreReplacing(cfg, f, stdout, stderr)
+	}
+	res, err := backup.Restore(cfg.DataDir, f, buildinfo.Version)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "restore failed: %v\n", err)
 		return 1
@@ -472,12 +490,7 @@ func restore(args []string, stdout, stderr io.Writer) int {
 
 	// The stored passwords need the key they were sealed with. Never make
 	// a new one here (secrets.LoadKey would): that would hide the problem.
-	key := cfg.SecretKey
-	if key == "" {
-		if b, err := os.ReadFile(filepath.Join(cfg.DataDir, secrets.KeyFileName)); err == nil { //nolint:gosec // inside the data folder
-			key = strings.TrimSpace(string(b))
-		}
-	}
+	key := existingKey(cfg)
 	if key == "" {
 		_, _ = fmt.Fprintf(stdout, `
 Before starting Umbra, put its secret key back: copy secret.key from the
@@ -491,30 +504,83 @@ be read and have to be entered again.
 `, cfg.DataDir)
 		return 0
 	}
-	ctx := context.Background()
-	box, err := secrets.New(key)
-	if err == nil {
-		var db *store.Store
-		if db, err = store.Open(ctx, cfg.DBPath()); err == nil {
-			var match bool
-			match, err = settings.KeyMatches(ctx, db, box)
-			_ = db.Close()
-			if err == nil && !match {
-				_, _ = fmt.Fprint(stdout, `
-The secret key here isn't the one this backup's passwords were sealed
-with. Put the old key back (secret.key, or UMBRA_SECRET_KEY) before
-starting Umbra, or the stored passwords have to be entered again.
-`)
-				return 0
-			}
-		}
-	}
+	match, err := keyMatches(cfg.DBPath(), key)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "couldn't check the secret key: %v\n", err)
 		return 0
 	}
+	if !match {
+		_, _ = fmt.Fprint(stdout, `
+The secret key here isn't the one this backup's passwords were sealed
+with. Put the old key back (secret.key, or UMBRA_SECRET_KEY) before
+starting Umbra, or the stored passwords have to be entered again.
+`)
+		return 0
+	}
 	_, _ = fmt.Fprintln(stdout, "The secret key matches. Start Umbra as usual.")
 	return 0
+}
+
+// restoreReplacing is `umbra restore --replace`. Unlike a restore into an
+// empty folder, it refuses a backup whose passwords the secret key here
+// can't read: replacing working settings with unreadable ones (a VPN that
+// can't be used, an app password that's gone) would lose more than it
+// gives back. Nothing is changed when it refuses.
+func restoreReplacing(cfg config.Config, f io.Reader, stdout, stderr io.Writer) int {
+	key := existingKey(cfg)
+	accept := func(restored string) error {
+		if key == "" {
+			return errors.New("this data folder has no secret key (secret.key), so the backup's saved passwords and VPNs couldn't be read here. Nothing was changed")
+		}
+		match, err := keyMatches(filepath.Join(restored, config.DBFileName), key)
+		if err != nil {
+			return fmt.Errorf("couldn't check the secret key: %w", err)
+		}
+		if !match {
+			return errors.New("this backup's saved passwords and VPNs were sealed with another secret key than this Umbra's, so they couldn't be read here. Nothing was changed")
+		}
+		return nil
+	}
+	res, err := backup.Replace(cfg.DataDir, f, buildinfo.Version, time.Now(), accept)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "restore failed: %v\n", err)
+		return 1
+	}
+	_, _ = fmt.Fprintf(stdout, "Restored the settings and %d torrents into %s, from a backup made %s by Umbra %s.\n",
+		res.Torrents, cfg.DataDir, res.Created.Local().Format("2 January 2006 15:04"), res.Version)
+	if res.KeptIn != "" {
+		_, _ = fmt.Fprintf(stdout, "The settings and torrent list from before are kept in %s.\n", res.KeptIn)
+	}
+	return 0
+}
+
+// existingKey is the secret key Umbra would use, without making one:
+// UMBRA_SECRET_KEY, else the data folder's secret.key; empty if neither.
+func existingKey(cfg config.Config) string {
+	if cfg.SecretKey != "" {
+		return cfg.SecretKey
+	}
+	b, err := os.ReadFile(filepath.Join(cfg.DataDir, secrets.KeyFileName)) //nolint:gosec // inside the data folder
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// keyMatches says whether key reads the passwords sealed in the settings
+// database at dbPath.
+func keyMatches(dbPath, key string) (bool, error) {
+	box, err := secrets.New(key)
+	if err != nil {
+		return false, err
+	}
+	ctx := context.Background()
+	db, err := store.Open(ctx, dbPath)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = db.Close() }()
+	return settings.KeyMatches(ctx, db, box)
 }
 
 // checkWritable fails early, with advice, when the data folder can't be

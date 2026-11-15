@@ -104,3 +104,51 @@ func TestPruneBackups(t *testing.T) {
 		}
 	}
 }
+
+// Versions tells a database made by a newer Umbra (one with a migration
+// this Umbra doesn't have) from one this Umbra knows, and changes nothing.
+func TestVersionsSeesANewerDatabase(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "umbra.db")
+	newer, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := fstest.MapFS{}
+	entries, _ := migrationFiles.ReadDir("migrations")
+	for _, e := range entries {
+		b, _ := migrationFiles.ReadFile("migrations/" + e.Name())
+		next[e.Name()] = &fstest.MapFile{Data: b}
+	}
+	next["99999_later.sql"] = &fstest.MapFile{Data: []byte("-- +goose Up\nCREATE TABLE later (id INTEGER);\n")}
+	newer.migrations = next
+	if _, err := newer.Migrate(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	_ = newer.Close()
+
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	current, latest, err := db.Versions(ctx)
+	if err != nil || current != 99999 || latest >= current {
+		t.Errorf("got %d, %d, %v; want 99999 and something older", current, latest, err)
+	}
+	if again, _, _ := db.Versions(ctx); again != current {
+		t.Errorf("changed to %d", again)
+	}
+
+	fresh, err := Open(ctx, filepath.Join(t.TempDir(), "umbra.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	if _, err := fresh.Migrate(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	if c, l, err := fresh.Versions(ctx); err != nil || c != l || c < 1 {
+		t.Errorf("a database this Umbra made: %d, %d, %v", c, l, err)
+	}
+}

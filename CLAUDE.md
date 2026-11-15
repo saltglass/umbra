@@ -169,7 +169,10 @@ Built so far:
   `restore`, `version`
 - `internal/backup/`: System → Backup's file (the settings database, the
   engine's records and good pieces as JSON, the .torrent files; not the
-  secret key) and `umbra restore` into an empty data folder
+  secret key) and `umbra restore` into an empty data folder, or
+  `umbra restore --replace` over a stopped Umbra (the Mac app's restore:
+  all or nothing, the old data kept in `before-restore-<date>` inside
+  the data folder, refused for a newer Umbra's backup or another key)
 - `internal/api/`: native REST API (`/api/v1`). Handlers only. Types are
   generated into `internal/api/gen`. `publicOperations` must match the
   spec's `security: []` (a test checks).
