@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/saltglass/umbra/internal/engine"
@@ -28,6 +29,9 @@ type Service struct {
 	// uploads are files being sent from the browser to make a torrent of
 	// (upload.go).
 	uploads uploads
+	// shareAnywhere is UMBRA_SHARE_ANYWHERE (create.go): the app that
+	// started Umbra may share from anywhere on the computer.
+	shareAnywhere atomic.Bool
 	// started closes once Run has made its first attempt to start the
 	// engine, whether the engine came up or not (see Started).
 	started chan struct{}

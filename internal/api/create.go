@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/saltglass/umbra/internal/api/gen"
+	"github.com/saltglass/umbra/internal/auth"
 	"github.com/saltglass/umbra/internal/torrents"
 )
 
@@ -47,7 +48,7 @@ func (h *Handlers) PreviewCreation(w http.ResponseWriter, r *http.Request) {
 	var p torrents.CreationPreview
 	var err error
 	if body.Path != nil && *body.Path != "" {
-		p, err = h.Torrents.Preview(*body.Path, deref(body.PieceLength))
+		p, err = h.Torrents.PreviewFrom(*body.Path, deref(body.PieceLength), fromLaunchApp(r))
 	} else {
 		p, err = h.Torrents.PreviewSize(deref(body.Size), deref(body.PieceLength))
 	}
@@ -74,7 +75,7 @@ func (h *Handlers) CreateTorrent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := h.Torrents.Create(torrents.CreateRequest{
-		Path: deref(body.Path), Upload: deref(body.Upload), Trackers: deref(body.Trackers),
+		Path: deref(body.Path), Anywhere: fromLaunchApp(r), Upload: deref(body.Upload), Trackers: deref(body.Trackers),
 		Private: deref(body.Private), Comment: deref(body.Comment), Source: deref(body.Source),
 		PieceLength: deref(body.PieceLength), Seed: deref(body.Seed),
 		Category: deref(body.Category), Tags: deref(body.Tags),
@@ -170,6 +171,15 @@ func (h *Handlers) UploadChunk(w http.ResponseWriter, r *http.Request, id gen.Up
 	default:
 		writeJSON(w, http.StatusOK, gen.ChunkReceived{Received: got})
 	}
+}
+
+// fromLaunchApp says the request comes from the app that started Umbra,
+// by its launch token. Only that caller may share from anywhere on the
+// computer (UMBRA_SHARE_ANYWHERE); a signed-in account, the API key and
+// the bypass list are still held to the download folders.
+func fromLaunchApp(r *http.Request) bool {
+	id := auth.Info(r.Context()).Identity
+	return id != nil && id.Via == auth.ViaLaunch
 }
 
 // writeCreateError maps the errors of making torrents and uploads to

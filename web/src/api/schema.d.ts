@@ -1173,7 +1173,9 @@ export interface paths {
         /**
          * Make a torrent
          * @description From a file or folder on the server (`path`, inside the download
-         *     folder or a category's folder) or a finished upload (`upload`,
+         *     folder or a category's folder; anywhere but Umbra's data folder for
+         *     the app that started Umbra, with UMBRA_SHARE_ANYWHERE) or a
+         *     finished upload (`upload`,
          *     whose files are then moved into place). Umbra reads every file
          *     once, in the background, one torrent at a time; the answer is the
          *     queued creation. With `seed`, the torrent is added to the list
@@ -2115,7 +2117,7 @@ export interface components {
             pieces: number;
         };
         CreateTorrent: {
-            /** @description A file or folder on the server. */
+            /** @description A file or folder on the server, as a full path, inside the download folder or a category's folder. With UMBRA_SHARE_ANYWHERE on (the Mac app), the app that started Umbra (its launch token, no one else) may name one anywhere on the computer except Umbra's own data folder; with `seed` it seeds from there, nothing copied or moved. */
             path?: string;
             /** @description Instead of path: a finished upload's id. */
             upload?: string;
@@ -4184,7 +4186,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description A file or folder on the server. */
+                    /** @description A file or folder on the server, as a full path, inside the download folder or a category's folder. With UMBRA_SHARE_ANYWHERE on (the Mac app), the app that started Umbra (its launch token, no one else) may name one anywhere on the computer except Umbra's own data folder. */
                     path?: string;
                     /**
                      * Format: int64

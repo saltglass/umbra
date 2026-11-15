@@ -78,6 +78,11 @@ Running as an app's private helper (all off unless set):
   UMBRA_HOLD_UNTIL_VPN=true     with no VPN saved, keep torrents held (no
                                 network at all) until one is added or
                                 "Start without VPN" is chosen (remembered)
+  UMBRA_SHARE_ANYWHERE=true     the app holding the launch token (only it)
+                                may make torrents from files anywhere on
+                                this computer, not just the download
+                                folders; never Umbra's own data folder
+                                (needs UMBRA_LAUNCH_TOKEN)
 
 Development: UMBRA_LOOPBACK_ONLY=true keeps Umbra on 127.0.0.1 (nothing beyond it
 is reached, not even the IP check) with the DHT and peer exchange off.
@@ -223,6 +228,10 @@ func serve(stdin io.Reader, stdout, stderr io.Writer) int {
 		// Before the engine's first start, so that start is already held.
 		svc.HoldUntilVPN()
 		logger.Info("UMBRA_HOLD_UNTIL_VPN is set: with no VPN saved, torrents stay held until one is added or you choose to start without one")
+	}
+	if cfg.ShareAnywhere {
+		svc.ShareAnywhere()
+		logger.Info("UMBRA_SHARE_ANYWHERE is set: the app holding the launch token (and no one else) may make torrents from files anywhere on this computer, except Umbra's data folder. Meant only for a private listener such as the Mac app's")
 	}
 	engineDone := make(chan struct{})
 	go func() {

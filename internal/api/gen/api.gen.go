@@ -608,7 +608,7 @@ type CreateTorrent struct {
 	Category *string `json:"category,omitempty"`
 	Comment  *string `json:"comment,omitempty"`
 
-	// Path A file or folder on the server.
+	// Path A file or folder on the server, as a full path, inside the download folder or a category's folder. With UMBRA_SHARE_ANYWHERE on (the Mac app), the app that started Umbra (its launch token, no one else) may name one anywhere on the computer except Umbra's own data folder; with `seed` it seeds from there, nothing copied or moved.
 	Path *string `json:"path,omitempty"`
 
 	// PieceLength Bytes, a power of two from 16 KB to 64 MB; 0 or none is Automatic.
@@ -1654,7 +1654,7 @@ type SsoStartParams struct {
 
 // PreviewCreationJSONBody defines parameters for PreviewCreation.
 type PreviewCreationJSONBody struct {
-	// Path A file or folder on the server.
+	// Path A file or folder on the server, as a full path, inside the download folder or a category's folder. With UMBRA_SHARE_ANYWHERE on (the Mac app), the app that started Umbra (its launch token, no one else) may name one anywhere on the computer except Umbra's own data folder.
 	Path *string `json:"path,omitempty"`
 
 	// PieceLength Bytes; 0 or none is Automatic.

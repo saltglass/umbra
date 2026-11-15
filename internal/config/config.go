@@ -69,6 +69,15 @@ type Config struct {
 	// must not join anything before a VPN is set up. Off, a new install
 	// runs on the computer's own network until a VPN is added, as always.
 	HoldUntilVPN bool
+	// ShareAnywhere lets the app that started Umbra (the launch token's
+	// holder, and no one else) make a torrent from a file or folder
+	// anywhere on the computer, not only in the download folders
+	// (UMBRA_SHARE_ANYWHERE=true). For the Mac app, where the person picks
+	// what to share with the system's own file chooser. It is meant for a
+	// private listener only, so it needs UMBRA_LAUNCH_TOKEN (which itself
+	// needs a loopback UMBRA_LISTEN). Off, as in Docker, sharing stays
+	// inside the download and category folders for every caller.
+	ShareAnywhere bool
 }
 
 // ListenAddr is the address to listen on: Listen, or every interface on
@@ -138,7 +147,7 @@ func Parse(getenv func(string) string) (Config, error) {
 
 	for name, dst := range map[string]*bool{
 		"UMBRA_RESET_AUTH": &cfg.ResetAuth, "UMBRA_LOOPBACK_ONLY": &cfg.LoopbackOnly, "UMBRA_EXIT_WITH_PARENT": &cfg.ExitWithParent,
-		"UMBRA_HOLD_UNTIL_VPN": &cfg.HoldUntilVPN,
+		"UMBRA_HOLD_UNTIL_VPN": &cfg.HoldUntilVPN, "UMBRA_SHARE_ANYWHERE": &cfg.ShareAnywhere,
 	} {
 		switch v := strings.ToLower(strings.TrimSpace(getenv(name))); v {
 		case "", "0", "false", "no":
@@ -147,6 +156,12 @@ func Parse(getenv func(string) string) (Config, error) {
 		default:
 			errs = append(errs, fmt.Errorf("%s must be true or false, got %q", name, v))
 		}
+	}
+
+	// Only the launch token's holder may share from anywhere, so without
+	// a token the setting would do nothing: say so rather than ignore it.
+	if cfg.ShareAnywhere && cfg.LaunchToken == "" {
+		errs = append(errs, errors.New("UMBRA_SHARE_ANYWHERE needs UMBRA_LAUNCH_TOKEN: only the app that started Umbra may share files from anywhere"))
 	}
 
 	return cfg, errors.Join(errs...)

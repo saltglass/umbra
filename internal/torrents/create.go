@@ -26,8 +26,9 @@ import (
 )
 
 // Creating torrents (M8, docs/m8-plan.md): a .torrent made from a file or
-// folder in the download folder or a category's folder, then (by default)
-// seeded from where it is. Umbra reads every file once to work out the
+// folder in the download folder or a category's folder (or, for the app
+// that started Umbra under UMBRA_SHARE_ANYWHERE, anywhere on the computer
+// but Umbra's own data folder), then (by default) seeded from where it is. Umbra reads every file once to work out the
 // piece hashes, in the background, one torrent at a time (the disk is the
 // limit: two at once on a network share would each go at half speed).
 // A finished torrent's .torrent is kept in memory until it's dismissed or
@@ -45,6 +46,10 @@ type CreateRequest struct {
 	// Path is the file or folder to share: a full path inside the download
 	// folder or a category's folder (not one of those folders itself).
 	Path string
+	// Anywhere says the caller is the app that started Umbra (the launch
+	// token), so Path may be anywhere on the computer if ShareAnywhere is
+	// on. It does nothing while ShareAnywhere is off.
+	Anywhere bool
 	// Upload, instead of Path, is a finished upload (upload.go): its files
 	// are moved into place, and that's what's shared.
 	Upload string
@@ -160,9 +165,15 @@ type planFile struct {
 }
 
 // Preview says what a torrent made from path would hold, without reading
-// the files.
+// the files. The path must be in the download folders.
 func (s *Service) Preview(path string, pieceLength int64) (CreationPreview, error) {
-	plan, err := s.planShare(path)
+	return s.PreviewFrom(path, pieceLength, false)
+}
+
+// PreviewFrom is Preview with anywhere as in CreateRequest.Anywhere: the
+// caller is the app that started Umbra.
+func (s *Service) PreviewFrom(path string, pieceLength int64, anywhere bool) (CreationPreview, error) {
+	plan, err := s.planShareFrom(path, anywhere)
 	if err != nil {
 		return CreationPreview{}, err
 	}
@@ -209,7 +220,9 @@ func (s *Service) Create(req CreateRequest) (Creation, error) {
 		}
 		req.Path = final
 	}
-	plan, err := s.planShare(req.Path)
+	// An upload's files are always moved into the download folders, so
+	// they never need the wider rule.
+	plan, err := s.planShareFrom(req.Path, req.Anywhere && req.Upload == "")
 	if err != nil {
 		ve, ok := validation.As(err)
 		if !ok {
@@ -396,7 +409,7 @@ func build(ctx context.Context, plan *sharePlan, req CreateRequest, pieceLength 
 		if !ok {
 			return nil, errors.New("a file not in the plan") // can't happen: info is built from it
 		}
-		f, err := os.Open(p) //nolint:gosec // checked to be inside the download folders (planShare)
+		f, err := os.Open(p) //nolint:gosec // checked by planShare (the download folders, or anywhere but the data folder)
 		if err != nil {
 			return nil, err
 		}
@@ -496,7 +509,16 @@ func insideRoots(p string, roots []string) bool {
 // would hold: regular files only, not hidden ones (names starting with a
 // dot, like .DS_Store and Mac's ._ files) and not links (never followed,
 // so nothing outside the folders is reached through one).
-func (s *Service) planShare(path string) (*sharePlan, error) {
+//
+// It holds every caller to the download folders; planShareFrom is the
+// same with the wider rule for the app that started Umbra.
+func (s *Service) planShare(path string) (*sharePlan, error) { return s.planShareFrom(path, false) }
+
+// planShareFrom is planShare, where anywhere is the caller being the app
+// that started Umbra. With that and ShareAnywhere on, a path outside the
+// folders may be shared too, except Umbra's own data folder, anything in
+// it, and any folder holding it. Every other rule applies to it the same.
+func (s *Service) planShareFrom(path string, anywhere bool) (*sharePlan, error) {
 	path = strings.TrimSpace(path)
 	if !filepath.IsAbs(path) {
 		return nil, fieldErr("path", "Choose a file or folder (a full path).")
@@ -510,7 +532,12 @@ func (s *Service) planShare(path string) (*sharePlan, error) {
 		return nil, fieldErr("path", path+" is a link: choose what it points to instead.")
 	}
 	if !insideRoots(real, s.shareRoots()) {
-		return nil, fieldErr("path", "Only files and folders inside the download folder or a category's folder can be shared.")
+		if !anywhere || !s.shareAnywhere.Load() {
+			return nil, fieldErr("path", "Only files and folders inside the download folder or a category's folder can be shared.")
+		}
+		if msg := s.outsideDataFolder(real); msg != "" {
+			return nil, fieldErr("path", msg)
+		}
 	}
 	if hidden(filepath.Base(real)) {
 		return nil, fieldErr("path", "Hidden files and folders (names starting with a dot) can't be shared.")
@@ -576,6 +603,58 @@ func (s *Service) planShare(path string) (*sharePlan, error) {
 		return nil, fieldErr("path", "Every file here is empty: there's nothing to share.")
 	}
 	return plan, nil
+}
+
+// ShareAnywhere lets the app that started Umbra share a file or folder
+// from anywhere on the computer, not only the download folders
+// (UMBRA_SHARE_ANYWHERE, for the Mac app, where the person picks it with
+// the system's file chooser). Only requests that say they come from that
+// app (CreateRequest.Anywhere, set by the API for the launch token) get
+// it; everyone else is still held to the folders. Umbra's own data folder
+// stays out of reach either way.
+func (s *Service) ShareAnywhere() { s.shareAnywhere.Store(true) }
+
+// outsideDataFolder says why real (a path with links resolved) can't be
+// shared because of Umbra's own data folder, or "" if it can. The data
+// folder holds the database, the secret key and the engine's records, so
+// neither it, nor anything in it, nor a folder holding it (the home folder
+// on a Mac, or the disk's top) may be shared. Folders are compared as the
+// same folder on disk, not by their spelling: a Mac's disk ignores capital
+// letters, so two spellings can be the same place.
+func (s *Service) outsideDataFolder(real string) string {
+	data, err := os.Stat(s.dataDir)
+	if err != nil {
+		// Can't tell where it is: refuse rather than guess.
+		return "Umbra can't check this isn't its own data folder, so it can't share it."
+	}
+	if within(real, data) {
+		return "Umbra's own data folder (its database and keys) and what's in it can't be shared."
+	}
+	dataReal, err := filepath.EvalSymlinks(s.dataDir)
+	if err != nil {
+		return "Umbra can't check this isn't its own data folder, so it can't share it."
+	}
+	if dataAbs, err := filepath.Abs(dataReal); err != nil {
+		return "Umbra can't check this isn't its own data folder, so it can't share it."
+	} else if st, err := os.Stat(real); err == nil && st.IsDir() && within(dataAbs, st) {
+		return "This folder holds Umbra's own data folder (its database and keys), so it can't be shared. Choose a folder inside it instead."
+	}
+	return ""
+}
+
+// within says p is the folder dir or somewhere inside it, by going up
+// from p one folder at a time and asking the system whether each is dir.
+func within(p string, dir os.FileInfo) bool {
+	for {
+		if st, err := os.Stat(p); err == nil && os.SameFile(st, dir) {
+			return true
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return false
+		}
+		p = parent
+	}
 }
 
 // fieldErr is a problem with one field of the input.

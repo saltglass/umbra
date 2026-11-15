@@ -151,3 +151,27 @@ func TestLaunchTokenNeedsLoopbackAndLength(t *testing.T) {
 		t.Errorf("the error shows the token: %v", err)
 	}
 }
+
+// UMBRA_SHARE_ANYWHERE is off unless set, and needs the launch token:
+// only the app that started Umbra may use it, so without a token it would
+// silently do nothing.
+func TestShareAnywhere(t *testing.T) {
+	if cfg, err := Parse(env(nil)); err != nil || cfg.ShareAnywhere {
+		t.Errorf("default: %v %v", cfg.ShareAnywhere, err)
+	}
+	for _, off := range []string{"", "0", "false", "no"} {
+		if cfg, err := Parse(env(map[string]string{"UMBRA_SHARE_ANYWHERE": off})); err != nil || cfg.ShareAnywhere {
+			t.Errorf("UMBRA_SHARE_ANYWHERE=%q: %v %v", off, cfg.ShareAnywhere, err)
+		}
+	}
+	cfg, err := Parse(env(map[string]string{"UMBRA_LISTEN": "127.0.0.1:0", "UMBRA_LAUNCH_TOKEN": goodToken, "UMBRA_SHARE_ANYWHERE": "true"}))
+	if err != nil || !cfg.ShareAnywhere {
+		t.Errorf("with a launch token: %v %v", cfg.ShareAnywhere, err)
+	}
+	if _, err := Parse(env(map[string]string{"UMBRA_SHARE_ANYWHERE": "true"})); err == nil || !strings.Contains(err.Error(), "UMBRA_SHARE_ANYWHERE needs UMBRA_LAUNCH_TOKEN") {
+		t.Errorf("without a launch token: %v", err)
+	}
+	if _, err := Parse(env(map[string]string{"UMBRA_SHARE_ANYWHERE": "maybe"})); err == nil || !strings.Contains(err.Error(), "UMBRA_SHARE_ANYWHERE must be true or false") {
+		t.Errorf("bad UMBRA_SHARE_ANYWHERE: %v", err)
+	}
+}
