@@ -416,7 +416,7 @@ spoofed headers. Never weaken auth to make something work.
 
 - Env vars are bootstrap only: `UMBRA_DATA_DIR`, `UMBRA_PORT` (default
   **7979**), `UMBRA_URL_BASE`, `UMBRA_SECRET_KEY`, `UMBRA_RESET_AUTH`.
-- Five more exist for the Mac app and are off unless set:
+- Six more exist for the Mac app and are off unless set:
   `UMBRA_LISTEN` (host:port to listen on, e.g. `127.0.0.1:0` for a free
   port; unset = every interface on `UMBRA_PORT`), `UMBRA_ADDR_FILE` (file
   Umbra writes its real address to once ready: the web port opens first,
@@ -425,9 +425,13 @@ spoofed headers. Never weaken auth to make something work.
   chars; header `X-Umbra-Launch-Token` is the owner with no sign-in;
   only with a loopback `UMBRA_LISTEN`, only from loopback connections,
   never on the qBittorrent API, never logged),
-  `UMBRA_EXIT_WITH_PARENT=true` (shut down cleanly when stdin closes) and
+  `UMBRA_EXIT_WITH_PARENT=true` (shut down cleanly when stdin closes),
   `UMBRA_HOLD_UNTIL_VPN=true` (with no VPN saved and no recorded
-  "Start without VPN", the engine starts held: see "VPN").
+  "Start without VPN", the engine starts held: see "VPN") and
+  `UMBRA_SHARE_ANYWHERE=true` (needs `UMBRA_LAUNCH_TOKEN`; the launch
+  token's holder, and no one else, may make a torrent from a file or
+  folder anywhere on the computer and seed it in place; never the data
+  folder, anything in it, or a folder holding it).
 - The peer port (TCP+UDP) is a setting, separate from the web port.
 - Everything else lives in the database and is edited in the UI.
 - `GET /ping`: unauthenticated, no external calls, for healthchecks. The
