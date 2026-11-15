@@ -1053,7 +1053,7 @@ type QueueSettings struct {
 
 // RemoveTorrents defines model for RemoveTorrents.
 type RemoveTorrents struct {
-	// DeleteFiles Also delete the downloaded files. They can't be got back.
+	// DeleteFiles Also delete the torrent's files. They can't be got back. For a torrent with `madeFromOwnFiles`, these are the person's original files (the ones it was made from), not a download.
 	DeleteFiles bool     `json:"deleteFiles"`
 	Hashes      []string `json:"hashes"`
 }
@@ -1196,11 +1196,14 @@ type Torrent struct {
 	EtaSeconds *int64 `json:"etaSeconds,omitempty"`
 
 	// Hash Info hash (v1, 40 hex characters), the torrent's id.
-	Hash       string  `json:"hash"`
-	Name       string  `json:"name"`
-	Peers      int     `json:"peers"`
-	PeersTotal int     `json:"peersTotal"`
-	Progress   float64 `json:"progress"`
+	Hash string `json:"hash"`
+
+	// MadeFromOwnFiles True when Umbra made this torrent itself (Create a torrent, with seeding on) and seeds it from the files it was made from. Those files are the person's own originals, not a download, so deleting them with the torrent deletes their originals. Left out (false) for every torrent added the ordinary way. It stays true after "Move Data To…", a restart, and a backup and restore.
+	MadeFromOwnFiles *bool   `json:"madeFromOwnFiles,omitempty"`
+	Name             string  `json:"name"`
+	Peers            int     `json:"peers"`
+	PeersTotal       int     `json:"peersTotal"`
+	Progress         float64 `json:"progress"`
 
 	// QueuePosition 1 is next to run; 0 when not queued.
 	QueuePosition   int     `json:"queuePosition"`

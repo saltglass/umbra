@@ -93,6 +93,10 @@ func TestTorrentEndpoints(t *testing.T) {
 	if tags := row["tags"].([]any); len(tags) != 2 {
 		t.Errorf("tags = %v", tags)
 	}
+	// Added the ordinary way: not marked as made from the person's files.
+	if v, ok := row["madeFromOwnFiles"]; ok {
+		t.Errorf("an added torrent has madeFromOwnFiles = %v", v)
+	}
 
 	if c := e.do(t, "POST", "/torrents/actions", `{"action":"resume","hashes":["`+hash+`"]}`, nil); c != 204 {
 		t.Errorf("resume: %d", c)

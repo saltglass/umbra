@@ -3,6 +3,7 @@ import {
   connected,
   countAll,
   noteOf,
+  removeWording,
   spaceLine,
   statusOf,
   swarmTotal,
@@ -77,5 +78,33 @@ describe("the swarm's total beside the connected count", () => {
     // read "7 of 0", as the tracker gave no counts.
     expect(swarmTotal(7, 0)).toBeUndefined();
     expect(swarmTotal(7, 3)).toBeUndefined();
+  });
+});
+
+describe("the Remove dialog's words", () => {
+  const download = { ...waiting, state: "seeding" } as Torrent;
+  const own = { ...download, madeFromOwnFiles: true } as Torrent;
+
+  it("speaks of downloads when none was made from the person's files", () => {
+    expect(removeWording([download, { ...download, madeFromOwnFiles: false }]).delete).toBe(
+      "Also deletes the downloaded data from disk. This can’t be undone.",
+    );
+  });
+
+  it("says they're original files, not downloads, when a torrent was made from them", () => {
+    expect(removeWording([own])).toEqual({
+      keep: "Stops sharing and removes it from Umbra. Your original files stay where they are.",
+      delete:
+        "Also deletes the files from disk. These are your original files, not a download. This can’t be undone.",
+    });
+    expect(removeWording([own, own]).delete).toBe(
+      "Also deletes the files from disk. These are your original files, not downloads. This can’t be undone.",
+    );
+  });
+
+  it("counts them among others", () => {
+    expect(removeWording([own, download, own]).delete).toBe(
+      "Also deletes the files from disk. 2 of these were made from your own files: those are your originals, not downloads. This can’t be undone.",
+    );
   });
 });

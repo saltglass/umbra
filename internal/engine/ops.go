@@ -47,6 +47,8 @@ type AddRequest struct {
 	// were worked out. When every file is still the same (see FileStamp),
 	// its pieces are recorded as good and it seeds at once, rather than
 	// reading every file a second time; otherwise it's checked as usual.
+	// Either way the torrent is marked as made from the person's own
+	// files (record.OwnFiles).
 	Built []FileStamp
 }
 
@@ -94,6 +96,9 @@ var ErrAlreadyAdded = errors.New("this torrent is already added")
 // with its hash.
 func (e *Engine) Add(req AddRequest) (string, error) {
 	r := record{Category: req.Category, Tags: slices.Clone(req.Tags), Added: time.Now().UTC(), Stopped: req.Stopped}
+	// A torrent Umbra has just made seeds from the files it was made
+	// from: the person's own, not a download (see record.OwnFiles).
+	r.OwnFiles = len(req.Built) > 0 && len(req.Torrent) > 0
 	if req.Limits != nil && *req.Limits != GlobalLimits() {
 		l := *req.Limits
 		r.Limits = &l

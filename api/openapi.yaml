@@ -2462,6 +2462,16 @@ components:
           type: integer
           description: 1 is next to run; 0 when not queued.
         spaceWait: { $ref: "#/components/schemas/SpaceWait" }
+        madeFromOwnFiles:
+          type: boolean
+          description: >
+            True when Umbra made this torrent itself (Create a torrent,
+            with seeding on) and seeds it from the files it was made from.
+            Those files are the person's own originals, not a download, so
+            deleting them with the torrent deletes their originals. Left
+            out (false) for every torrent added the ordinary way. It stays
+            true after "Move Data To…", a restart, and a backup and
+            restore.
 
     SpaceWait:
       type: object
@@ -2905,7 +2915,10 @@ components:
           items: { type: string }
         deleteFiles:
           type: boolean
-          description: Also delete the downloaded files. They can't be got back.
+          description: >
+            Also delete the torrent's files. They can't be got back. For a
+            torrent with `madeFromOwnFiles`, these are the person's original
+            files (the ones it was made from), not a download.
 
     VpnState:
       type: string

@@ -217,6 +217,10 @@ type Status struct {
 	// Space says why it is waiting for disk space, while it is (Queued,
 	// with no slot taken); nil otherwise.
 	Space *SpaceWait
+	// OwnFiles: Umbra made it from the person's own files and seeds it
+	// from where they are (record.OwnFiles). Deleting its files deletes
+	// their originals.
+	OwnFiles bool
 }
 
 func (e *Engine) statusLocked(en *entry, now time.Time) Status {
@@ -228,7 +232,7 @@ func (e *Engine) statusLocked(en *entry, now time.Time) Status {
 		Uploaded: en.uploaded(), SeedingTime: time.Duration(r.SeedSeconds) * time.Second,
 		Peers: en.peers, Seeds: en.seeds, SwarmSeeds: e.trk.swarmSeeds(r.Hash), SwarmPeers: e.trk.swarmPeers(r.Hash),
 		Message: en.problem, Limits: r.limits(), InForce: e.inForceLocked(en), AtGoal: r.AtGoal,
-		Ratio: en.ratio(),
+		Ratio: en.ratio(), OwnFiles: r.OwnFiles,
 	}
 	if s.Name == "" {
 		s.Name = r.Hash

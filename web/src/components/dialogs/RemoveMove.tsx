@@ -17,7 +17,7 @@ import { Field } from "@/components/ui/misc";
 import { RadioGroup, RadioOption } from "@/components/ui/radio-group";
 import { errorText } from "@/hooks/torrents";
 import { bytes } from "@/lib/format";
-import type { Torrent } from "@/lib/torrents";
+import { removeWording, type Torrent } from "@/lib/torrents";
 
 /** "a, b and 1 more." */
 function names(ts: Torrent[]): string {
@@ -30,12 +30,14 @@ const torrentsWord = (n: number) => (n === 1 ? "torrent" : `${n} torrents`);
 
 /**
  * Remove (the design's Remove dialog): keeping the files is the default;
- * deleting them says how much it frees and that it can't be undone. No
- * Undo afterwards.
+ * deleting them says how much it frees and that it can't be undone, and
+ * that they're the person's original files when a torrent was made from
+ * them (removeWording). No Undo afterwards.
  */
 export function RemoveDialog({ torrents, onClose }: { torrents: Torrent[]; onClose: () => void }) {
   const [choice, setChoice] = useState("keep");
   const onDisk = torrents.reduce((s, t) => s + t.size * t.progress, 0);
+  const words = removeWording(torrents);
   const remove = useMutation({
     mutationFn: () =>
       unwrap(
@@ -64,16 +66,12 @@ export function RemoveDialog({ torrents, onClose }: { torrents: Torrent[]; onClo
             onValueChange={setChoice}
             aria-label="What happens to the files"
           >
-            <RadioOption
-              value="keep"
-              title="Remove torrent"
-              description="Stops sharing and removes it from Umbra. The downloaded files stay on disk."
-            />
+            <RadioOption value="keep" title="Remove torrent" description={words.keep} />
             <RadioOption
               value="delete"
               danger
               title={`Remove and delete files (${bytes(onDisk)})`}
-              description="Also deletes the downloaded data from disk. This can’t be undone."
+              description={words.delete}
             />
           </RadioGroup>
         </DialogBody>

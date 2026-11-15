@@ -68,6 +68,13 @@ type record struct {
 	// seeds on and its goals aren't acted on until they change (goals.go).
 	AtGoal   Goal `json:"atGoal,omitempty"`
 	PastGoal bool `json:"pastGoal,omitempty"`
+	// OwnFiles says Umbra made this torrent itself (Create, with seeding
+	// on) from files that were already there, and seeds it from where
+	// they are: its files are the person's own originals, not a
+	// download. Records from before 2026-11-14, and every torrent added
+	// the ordinary way, don't have it (false). It stays through a move
+	// and a backup and restore, like the rest of the record.
+	OwnFiles bool `json:"ownFiles,omitempty"`
 }
 
 // store is the state database.

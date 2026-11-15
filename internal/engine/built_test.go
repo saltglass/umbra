@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"go.etcd.io/bbolt"
 )
 
 // stampsOf are a torrent's files as they are now, as torrents/create.go
@@ -91,5 +93,110 @@ func damage(t *testing.T, file string, stamps []FileStamp) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+// A torrent Umbra made from the person's own files is marked so
+// (OwnFiles): deleting its files would delete their originals. The mark
+// stays through a move, a restart, and a backup restored into a new data
+// folder. A torrent added the ordinary way never has it.
+func TestATorrentMadeFromOwnFilesKeepsSayingSo(t *testing.T) {
+	made := makeContent(t, "Own.Files.2020", contentOpts{})
+	other := makeContent(t, "A.Download.2020", contentOpts{})
+	dataDir := t.TempDir()
+	e, _ := openEngine(t, &loopbackNet{}, engineOpts{dir: dataDir})
+	hMade, err := e.Add(AddRequest{Torrent: made.torrent, Category: cat, SavePath: made.parent, Built: stampsOf(t, made)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hOther, err := e.Add(AddRequest{Torrent: other.torrent, Category: cat, SavePath: other.parent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status(t, e, hMade).OwnFiles {
+		t.Fatal("a torrent just made from the person's files isn't marked as their own")
+	}
+	waitFor(t, e, hOther, "being checked", 20*time.Second, func(s Status) bool { return s.Progress >= 1 })
+	if status(t, e, hOther).OwnFiles {
+		t.Fatal("a torrent added the ordinary way is marked as the person's own files")
+	}
+
+	// "Move Data To…": still the person's files, wherever they are.
+	to := filepath.Join(t.TempDir(), "moved")
+	if err := e.SetFolder(hMade, to); err != nil {
+		t.Fatal(err)
+	}
+	st := waitFor(t, e, hMade, "the move", 20*time.Second, func(s Status) bool { return s.SavePath == to && s.State != StateMoving })
+	if !st.OwnFiles {
+		t.Error("the mark was lost in the move")
+	}
+
+	// A backup, taken before the restart.
+	files := map[string][]byte{}
+	if err := e.Backup(func(name string, data []byte) error { files[name] = data; return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	closeEngine(t, e)
+	e2, err := Open(testConfig(t, &loopbackNet{}, engineOpts{dir: dataDir}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeEngine(t, e2) })
+	if !status(t, e2, hMade).OwnFiles {
+		t.Error("the mark was lost in a restart")
+	}
+	if status(t, e2, hOther).OwnFiles {
+		t.Error("after a restart, the ordinary torrent is marked as the person's own files")
+	}
+
+	restored := t.TempDir()
+	r, err := NewRestore(restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range files {
+		r.Add(name, data)
+	}
+	if _, err := r.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	e3, err := Open(testConfig(t, &loopbackNet{}, engineOpts{dir: restored}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeEngine(t, e3) })
+	if !status(t, e3, hMade).OwnFiles {
+		t.Error("the mark was lost in a backup and restore")
+	}
+	if status(t, e3, hOther).OwnFiles {
+		t.Error("after a restore, the ordinary torrent is marked as the person's own files")
+	}
+}
+
+// A record saved before the mark existed (no "ownFiles" in it) loads as
+// not made from the person's files.
+func TestAnOldRecordIsNotMarkedAsOwnFiles(t *testing.T) {
+	dataDir := t.TempDir()
+	dir := filepath.Join(dataDir, "engine")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	st, err := openStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const hash = "0123456789abcdef0123456789abcdef01234567"
+	old := `{"hash":"` + hash + `","category":"","name":"Old.One","savePath":"` + filepath.ToSlash(t.TempDir()) +
+		`","magnet":"magnet:?xt=urn:btih:` + hash + `","added":"2026-11-01T10:00:00Z","position":1,"stopped":true}`
+	if err := st.db.Update(func(tx *bbolt.Tx) error { return tx.Bucket(torrentsBucket).Put([]byte(hash), []byte(old)) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.close(); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := openEngine(t, &loopbackNet{}, engineOpts{dir: dataDir})
+	if s := status(t, e, hash); s.Name != "Old.One" || s.OwnFiles {
+		t.Errorf("the old record loaded as %q, own files %v", s.Name, s.OwnFiles)
 	}
 }

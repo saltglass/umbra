@@ -95,6 +95,25 @@ describe("RemoveDialog", () => {
   });
 });
 
+describe("RemoveDialog for a torrent made from the person's own files", () => {
+  it("says deleting deletes their original files, and still keeps them by default", () => {
+    fakeServer({});
+    render(
+      <RemoveDialog torrents={[torrent(1, { madeFromOwnFiles: true })]} onClose={() => {}} />,
+      {
+        wrapper,
+      },
+    );
+    expect(screen.getByRole("radio", { name: /^Remove torrent/ })).toBeChecked();
+    expect(
+      screen.getByText(
+        "Also deletes the files from disk. These are your original files, not a download. This can’t be undone.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/downloaded data/)).not.toBeInTheDocument();
+  });
+});
+
 describe("AddDialog", () => {
   it("fetches a magnet link's details, adds it now on request, and stops waiting on close", async () => {
     const hash = "ab".repeat(20);

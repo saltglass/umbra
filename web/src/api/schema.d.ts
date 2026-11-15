@@ -1762,6 +1762,8 @@ export interface components {
             /** @description 1 is next to run; 0 when not queued. */
             queuePosition: number;
             spaceWait?: components["schemas"]["SpaceWait"];
+            /** @description True when Umbra made this torrent itself (Create a torrent, with seeding on) and seeds it from the files it was made from. Those files are the person's own originals, not a download, so deleting them with the torrent deletes their originals. Left out (false) for every torrent added the ordinary way. It stays true after "Move Data To…", a restart, and a backup and restore. */
+            madeFromOwnFiles?: boolean;
         };
         /** @description Why a download is `waitingForSpace`: it still has `need` bytes to write, its disk has `free`, `keep` is kept free, and `others` is what the other downloads on that disk still have to write. It starts by itself once there's room. */
         SpaceWait: {
@@ -2036,7 +2038,7 @@ export interface components {
         };
         RemoveTorrents: {
             hashes: string[];
-            /** @description Also delete the downloaded files. They can't be got back. */
+            /** @description Also delete the torrent's files. They can't be got back. For a torrent with `madeFromOwnFiles`, these are the person's original files (the ones it was made from), not a download. */
             deleteFiles: boolean;
         };
         /** @enum {string} */

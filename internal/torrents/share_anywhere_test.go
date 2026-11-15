@@ -110,6 +110,9 @@ func TestSharingAnywhereSeedsAFolderInPlace(t *testing.T) {
 	if !ok || st.Hash != done.Hash || st.Progress < 1 || st.SavePath != filepath.Dir(root) {
 		t.Fatalf("listed: %+v", st)
 	}
+	if !st.OwnFiles {
+		t.Error("a torrent made from a folder outside the download folders isn't marked as the person's own files")
+	}
 	// The files stayed where they were: the same file, not a copy, and
 	// nothing new in the download folder.
 	if inode(t, beach) != ino {

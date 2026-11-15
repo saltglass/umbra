@@ -284,6 +284,10 @@ func toTorrent(row torrents.Row) gen.Torrent {
 	if row.Message != "" {
 		t.Error = &row.Message
 	}
+	if s.OwnFiles {
+		own := true
+		t.MadeFromOwnFiles = &own
+	}
 	if w := row.Space; w != nil && row.State == torrents.StateWaitingForSpace {
 		t.SpaceWait = &gen.SpaceWait{Need: w.Need, Free: w.Free, Keep: w.Keep, Others: w.Others}
 	}

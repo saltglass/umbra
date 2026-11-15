@@ -130,6 +130,11 @@ func TestACreatedTorrentHasTheRightPiecesAndSeedsAtOnce(t *testing.T) {
 	if st.Progress < 1 || st.State == engine.StateChecking || st.SavePath != filepath.Dir(root) || st.Category != "movies" {
 		t.Errorf("listed as %s at %.2f in %s (%s)", st.State, st.Progress, st.SavePath, st.Category)
 	}
+	// Made from the person's own files, seeded where they are: marked so,
+	// since deleting them would delete their originals.
+	if !st.OwnFiles {
+		t.Error("a torrent made and seeded here isn't marked as the person's own files")
+	}
 	// And the pieces really are good: checking them all finds them so.
 	e := mustEngine(t, s.Host)
 	if err := e.Recheck(hash); err != nil {

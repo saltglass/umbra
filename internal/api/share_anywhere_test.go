@@ -79,15 +79,26 @@ func TestShareAnywhereIsForTheLaunchAppOnly(t *testing.T) {
 	}
 
 	// Listed, seeding from the folder it was in.
+	type row struct {
+		Hash     string  `json:"hash"`
+		SavePath string  `json:"savePath"`
+		Progress float64 `json:"progress"`
+		// Made here from the person's own files: deleting them deletes
+		// their originals.
+		MadeFromOwnFiles *bool `json:"madeFromOwnFiles"`
+	}
 	var got struct {
-		Torrents []struct {
-			Hash     string  `json:"hash"`
-			SavePath string  `json:"savePath"`
-			Progress float64 `json:"progress"`
-		} `json:"torrents"`
+		Torrents []row `json:"torrents"`
 	}
 	if c := e.do(t, "GET", "/torrents", "", &got, launch...); c != 200 || len(got.Torrents) != 1 ||
 		got.Torrents[0].Hash != made.Hash || got.Torrents[0].SavePath != filepath.Dir(root) || got.Torrents[0].Progress < 1 {
 		t.Errorf("torrents: %d %+v", c, got)
+	}
+	if len(got.Torrents) == 1 && (got.Torrents[0].MadeFromOwnFiles == nil || !*got.Torrents[0].MadeFromOwnFiles) {
+		t.Error("the list doesn't say it was made from the person's own files")
+	}
+	var one row
+	if c := e.do(t, "GET", "/torrents/"+made.Hash, "", &one, launch...); c != 200 || one.MadeFromOwnFiles == nil || !*one.MadeFromOwnFiles {
+		t.Errorf("one torrent: %d %+v", c, one)
 	}
 }

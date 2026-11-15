@@ -243,3 +243,31 @@ export function sortTorrents(list: Torrent[], sort: Sort): Torrent[] {
     return a.name.localeCompare(b.name) || a.hash.localeCompare(b.hash);
   });
 }
+
+/**
+ * The Remove dialog's words for its two choices. A torrent made in Umbra
+ * from the person's own files (`madeFromOwnFiles`) seeds from those files,
+ * so deleting them deletes their originals, not a download: the words say
+ * so whenever one of the chosen torrents is like that.
+ */
+export function removeWording(ts: Torrent[]): { keep: string; delete: string } {
+  const own = ts.filter((t) => t.madeFromOwnFiles).length;
+  if (own === 0) {
+    return {
+      keep: "Stops sharing and removes it from Umbra. The downloaded files stay on disk.",
+      delete: "Also deletes the downloaded data from disk. This can’t be undone.",
+    };
+  }
+  if (own === ts.length) {
+    return {
+      keep: "Stops sharing and removes it from Umbra. Your original files stay where they are.",
+      delete: `Also deletes the files from disk. These are your original files, not ${
+        own === 1 ? "a download" : "downloads"
+      }. This can’t be undone.`,
+    };
+  }
+  return {
+    keep: "Stops sharing and removes them from Umbra. The files stay on disk.",
+    delete: `Also deletes the files from disk. ${own} of these were made from your own files: those are your originals, not downloads. This can’t be undone.`,
+  };
+}
