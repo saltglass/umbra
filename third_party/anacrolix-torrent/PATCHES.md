@@ -91,7 +91,7 @@ anything). Not offered yet.
    The default file io maps each file into memory and keeps it mapped
    and open for as long as the io lives, and its torrent's `Close` did
    nothing, so that was for ever: a torrent removed with its files kept
-   their disk space until Umbra exited (on apps-qbit's network share, a
+   their disk space until Umbra exited (on a server's network share, a
    9.3 GB hidden `.nfs` file), and every torrent dropped to pause, move
    or recheck kept its file handles. `Close` now drops the io's own
    reference to each mapped file; it's unmapped and closed at once, or

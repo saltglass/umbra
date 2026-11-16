@@ -147,7 +147,7 @@ background jobs.
 3. **Web UI:** the Files tab's buttons, "Download files", the phone,
    Settings → Security; tests; screenshots dark and light, desktop and
    phone.
-4. **Docs and a real check on apps-qbit:** README, CHANGELOG; through
+4. **Docs and a real check on a real server:** README, CHANGELOG; through
    the public address, a big single file dropped part way (it carries
    on), a zip of a season pack that opens on the Mac, and the setting
    turned off and on again.
