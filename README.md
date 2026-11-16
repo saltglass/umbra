@@ -22,7 +22,7 @@ replacement for qBittorrent.
   cross-seed and dashboards talk to it as if it were qBittorrent.
 - **A web app that works on a phone too.** See below.
 
-The current release is 0.1.0 ([CHANGELOG.md](CHANGELOG.md)). Images for
+The current release is 0.4.0 ([CHANGELOG.md](CHANGELOG.md)). Images for
 amd64 and arm64 are at `ghcr.io/saltglass/umbra`. Its qBittorrent API is
 tested against a real qBittorrent's recorded traffic.
 

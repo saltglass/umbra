@@ -2,7 +2,7 @@
 
 What changed in each version of Umbra, newest first.
 
-## Unreleased
+## 0.4.0 (2026-11-15)
 
 - **For the Mac app.** Four opt-in environment variables let the native
   Mac app (a separate project) run Umbra as a helper: `UMBRA_LISTEN`
