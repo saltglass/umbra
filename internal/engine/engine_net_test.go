@@ -171,6 +171,9 @@ func TestEngineConfigurationNeverOpensThingsItShouldNot(t *testing.T) {
 		"anacrolix's own uTP socket is off":          cfg.DisableUTP,
 		"anacrolix's own DHT is off":                 cfg.NoDHT,
 		"anacrolix's own DHT announcing is off":      !cfg.PeriodicallyAnnounceTorrentsToDht,
+		"local peer discovery (BEP 14) is off":       cfg.LocalServiceDiscovery == nil,
+		"anacrolix's own uTP and DHT socket is off":  cfg.ListenPacket == nil,
+		"HTTPS trackers' certificates are checked":   !cfg.TrackerInsecureSkipVerify,
 		"no proxy from the environment":              cfg.HTTPProxy == nil,
 		"trackers are dialled through the Network":   cfg.TrackerDialContext != nil && cfg.TrackerListenPacket != nil,
 		"web requests are dialled through Network":   cfg.HTTPDialContext != nil,
@@ -182,11 +185,15 @@ func TestEngineConfigurationNeverOpensThingsItShouldNot(t *testing.T) {
 			t.Errorf("not so: %s", name)
 		}
 	}
-	// There is no local service discovery in anacrolix to switch off, and no
-	// default tracker list: pin both, so an upgrade that adds either is noticed.
+	// anacrolix has one way of finding peers on the local network
+	// (LocalServiceDiscovery, off above) and no default tracker list: pin
+	// both, so an upgrade that adds another of either is noticed.
 	for _, f := range reflect.VisibleFields(reflect.TypeOf(*cfg)) {
 		n := strings.ToLower(f.Name)
-		if strings.Contains(n, "lsd") || strings.Contains(n, "localservice") || strings.Contains(n, "defaulttracker") || strings.Contains(n, "publictracker") {
+		if f.Name == "LocalServiceDiscovery" {
+			continue
+		}
+		if strings.Contains(n, "lsd") || strings.Contains(n, "localservice") || strings.Contains(n, "localpeer") || strings.Contains(n, "defaulttracker") || strings.Contains(n, "publictracker") {
 			t.Errorf("anacrolix's configuration gained %s: decide whether the engine must turn it off", f.Name)
 		}
 	}

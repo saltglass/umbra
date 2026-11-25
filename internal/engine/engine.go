@@ -295,6 +295,9 @@ func (e *Engine) clientConfig() *torrent.ClientConfig {
 	cfg.NoDefaultPortForwarding = true
 	cfg.DisableWebtorrent = true
 	cfg.DisableWebseeds = true
+	// Local peer discovery (BEP 14) calls out to the home network: never. It's
+	// off unless set; this keeps it so.
+	cfg.LocalServiceDiscovery = nil
 	cfg.DisablePEX = !c.PEX
 	// anacrolix starts a DHT announce for every torrent by itself, private
 	// ones too. The engine does the announcing (dht.go), for public ones.
