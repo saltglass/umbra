@@ -10,7 +10,7 @@ tool (
 require (
 	github.com/anacrolix/dht/v2 v2.23.1-0.20260525063928-ec3a9bd99456
 	github.com/anacrolix/generics v0.2.1-0.20261118011427-05a545e5bbda
-	github.com/anacrolix/torrent v1.61.0
+	github.com/anacrolix/torrent v1.63.1-0.20261125125528-86c739b721f0
 	github.com/anacrolix/utp v0.1.0
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/getkin/kin-openapi v0.153.0

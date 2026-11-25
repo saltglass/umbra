@@ -501,7 +501,8 @@ spoofed headers. Never weaken auth to make something work.
   tests stay). Offered upstream 2026-11-25 (Dan): pull requests #1275
   (`ModifyTrackers`) and #1276 (`Reannounce`), issue #1277 (rate limiters).
   Upgrading anacrolix means re-applying `umbra.patch` and running its
-  tests; drop a change once upstream has it. Move to v1.64.0 when it's out.
+  tests, and setting the version in go.mod's `require` too (peers and
+  trackers see it); drop a change once upstream has it. Move to v1.64.0 when it's out.
 - **No tracker is asked more than once a minute** (anacrolix since
   v1.62.0), whatever it asks for. Tests can't wait for regular announces:
   ask with `Reannounce`, or use a tracker that refuses (retried after

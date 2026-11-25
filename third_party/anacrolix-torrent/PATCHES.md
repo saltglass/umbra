@@ -3,6 +3,10 @@
 Upstream: github.com/anacrolix/torrent **master at `86c739b7`**
 (2026-11-25, Go version `v1.63.1-0.20261125125528-86c739b721f0`; MPL-2.0,
 `LICENSE`). Umbra builds against this copy (`replace` in Umbra's go.mod).
+Umbra's go.mod also *requires* that version: Go names a replaced module
+by the version required, and that name is what peers see in the client's
+version and trackers in its user agent (they saw "v1.61.0" until
+2026-11-25, as the require line hadn't moved).
 The exact changes are in `umbra.patch`; regenerate it after any change,
 from the repository's root, with `a/` and `b/` links so the patch names no
 folder on anyone's machine:

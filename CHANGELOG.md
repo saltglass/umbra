@@ -28,6 +28,10 @@ What changed in each version of Umbra, newest first.
   Umbra reconnects it (after 2 minutes with nothing arriving). Before, the
   reconnect dropped them, and a private torrent with one seeder waited
   for its tracker's next answer.
+- **Fixed (qBittorrent API):** `torrents/files` gives the first file's
+  `is_seed` when it's false too, as qBittorrent does; it was left out.
+- Peers and trackers see the torrent library's real version; they were
+  told v1.61.0.
 - Dependencies brought up to date.
 
 ## 0.4.0 (2026-11-15)
