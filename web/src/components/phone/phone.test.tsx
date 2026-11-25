@@ -38,10 +38,13 @@ function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
 }
 
-// The cards' virtualizer measures offset sizes, which jsdom leaves at 0.
+// The cards' virtualizer measures sizes, which jsdom leaves at 0: its
+// scroll box by client size, each card by offset size.
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(400);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(400);
 });
 afterEach(() => {
   vi.restoreAllMocks();

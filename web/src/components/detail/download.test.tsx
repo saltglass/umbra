@@ -67,9 +67,7 @@ describe("saving files to this computer", () => {
     expect(screen.queryByRole("button", { name: "Save 02.flac to this computer" })).toBeNull();
     await userEvent.setup().click(save);
     await waitFor(() => expect(click).toHaveBeenCalled());
-    expect(calls.some((u) => u.endsWith("/torrents/" + t.hash + "/files/0/data?check=true"))).toBe(
-      true,
-    );
+    expect(calls.some((u) => u.endsWith(`/torrents/${t.hash}/files/0/data?check=true`))).toBe(true);
     expect((click.mock.contexts[0] as HTMLAnchorElement).href).toMatch(/\/files\/0\/data$/);
   });
 

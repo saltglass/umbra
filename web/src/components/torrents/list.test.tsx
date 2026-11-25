@@ -8,6 +8,50 @@ import { defaultColumns } from "./columns";
 import { TorrentTable } from "./TorrentTable";
 
 /** A made-up torrent; fields not given are plain defaults. */
+// jsdom has no layout, so every size is 0 and the list would draw no
+// rows. This gives every element 600 px each way (the virtualizer
+// measures its scroll box by client size, rows by offset size) and
+// returns the functions that undo it.
+function giveElementsASize() {
+  return (["offsetHeight", "offsetWidth", "clientHeight", "clientWidth"] as const).map((prop) => {
+    const before = Object.getOwnPropertyDescriptor(HTMLElement.prototype, prop);
+    Object.defineProperty(HTMLElement.prototype, prop, { configurable: true, get: () => 600 });
+    return () => {
+      if (before) Object.defineProperty(HTMLElement.prototype, prop, before);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[prop];
+    };
+  });
+}
+
+// A list whose ticks are kept in state, as the page keeps them; onTick
+// hears each new set so a test can look at it.
+function CheckHarness({
+  rows,
+  onFocus,
+  onTick,
+}: {
+  rows: Torrent[];
+  onFocus: (hash: string) => void;
+  onTick: (ticked: Set<string>) => void;
+}) {
+  const [checked, setChecked] = useState(new Set<string>());
+  onTick(checked);
+  return (
+    <TorrentTable
+      rows={rows}
+      visible={[{ id: "name" }]}
+      sort={{ column: "name", desc: false }}
+      onSort={() => {}}
+      onResize={() => {}}
+      checked={checked}
+      onCheck={setChecked}
+      onFocus={onFocus}
+      onOpen={() => {}}
+      onHover={() => {}}
+    />
+  );
+}
+
 function torrent(n: number, over: Partial<Torrent> = {}): Torrent {
   return {
     hash: n.toString(16).padStart(40, "0"),
@@ -140,31 +184,11 @@ describe("the torrent list", () => {
     const rows = [torrent(1), torrent(2), torrent(3), torrent(4)];
     const onFocus = vi.fn();
     let ticked = new Set<string>();
-    function Harness() {
-      const [checked, setChecked] = useState(new Set<string>());
-      ticked = checked;
-      return (
-        <TorrentTable
-          rows={rows}
-          visible={[{ id: "name" }]}
-          sort={{ column: "name", desc: false }}
-          onSort={() => {}}
-          onResize={() => {}}
-          checked={checked}
-          onCheck={setChecked}
-          onFocus={onFocus}
-          onOpen={() => {}}
-          onHover={() => {}}
-        />
-      );
-    }
-    // jsdom has no layout: give elements a size, so the list draws rows.
-    const sized = (["offsetHeight", "offsetWidth"] as const).map((prop) => {
-      const before = Object.getOwnPropertyDescriptor(HTMLElement.prototype, prop);
-      Object.defineProperty(HTMLElement.prototype, prop, { configurable: true, get: () => 600 });
-      return () => before && Object.defineProperty(HTMLElement.prototype, prop, before);
-    });
-    render(<Harness />);
+    const onTick = (now: Set<string>) => {
+      ticked = now;
+    };
+    const sized = giveElementsASize();
+    render(<CheckHarness rows={rows} onFocus={onFocus} onTick={onTick} />);
     const user = userEvent.setup();
     const name = (n: number) => `Made.Up.${String(n).padStart(5, "0")}`;
     const rowOf = async (n: number) =>
@@ -191,11 +215,7 @@ describe("the torrent list", () => {
 
   it("is one Tab stop: the shown row's checkbox, which Space ticks", async () => {
     const rows = [torrent(1), torrent(2), torrent(3)];
-    const sized = (["offsetHeight", "offsetWidth"] as const).map((prop) => {
-      const before = Object.getOwnPropertyDescriptor(HTMLElement.prototype, prop);
-      Object.defineProperty(HTMLElement.prototype, prop, { configurable: true, get: () => 600 });
-      return () => before && Object.defineProperty(HTMLElement.prototype, prop, before);
-    });
+    const sized = giveElementsASize();
     const onCheck = vi.fn();
     render(
       <TorrentTable
