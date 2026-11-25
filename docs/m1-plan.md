@@ -207,6 +207,18 @@ About 1 MB per real-sized torrent, the same as Reelkeeper measured; almost
 all of it is anacrolix's per-piece records. The rest of Umbra (web server,
 SQLite) adds roughly 25 MB.
 
+**Measured again 2026-11-25, after the anacrolix upgrade** (upstream master
+`86c739b7`, docs/anacrolix-upgrade-plan.md), the same test:
+
+| 100 torrents | Seeding, 25 slots | Seeding, no limit | 4 peers downloading at 40 MB/s |
+|---|---|---|---|
+| Small (~720 pieces each) | 30 MB (was 59) | 35 MB (was 75) | 49 MB (was 99) |
+| Real-sized (~1,570 pieces each) | 46 MB (was 102) | 59 MB (was 122) | 75 MB (was 170), CPU 10% (was 27%) |
+
+anacrolix's per-piece records shrank (v1.62.0); about half a MB per
+real-sized torrent now. The budget below is unchanged, and now has room to
+spare.
+
 **Agreed budget (Dan, 2026-10-28):** 200 MB for 100 real-sized torrents while uploading,
 so a 256 MB container limit has headroom. At 100 torrents that's met
 without any memory work, so step 8 isn't needed. "Don't load idle seeds
