@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 )
@@ -181,7 +182,7 @@ func (e *Engine) Add(req AddRequest) (string, error) {
 	if info != nil && len(req.Built) > 0 && unchanged(info, r.SavePath, req.Built) {
 		ih := metainfo.NewHashFromHex(r.Hash)
 		for i := range info.NumPieces() {
-			if err := e.pc.Set(metainfo.PieceKey{InfoHash: ih, Index: i}, true); err != nil {
+			if err := e.pc.Set(metainfo.PieceKey{InfoHash: ih, Index: i}, g.Some(true)); err != nil {
 				return "", fmt.Errorf("can't record the torrent's pieces: %w", err)
 			}
 		}

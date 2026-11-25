@@ -1,16 +1,18 @@
 package webtorrent
 
 import (
+	"bufio"
 	"context"
 	"expvar"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"strconv"
 	"sync"
 	"time"
 
 	g "github.com/anacrolix/generics"
-	"github.com/anacrolix/log"
 	"github.com/anacrolix/missinggo/v2/panicif"
 	"github.com/anacrolix/missinggo/v2/pproffd"
 	"github.com/pion/datachannel"
@@ -70,7 +72,7 @@ func (me *wrappedPeerConnection) onClose() {
 	}
 }
 
-func newPeerConnection(logger log.Logger, iceServers []webrtc.ICEServer) (*wrappedPeerConnection, error) {
+func newPeerConnection(logger *slog.Logger, iceServers []webrtc.ICEServer) (*wrappedPeerConnection, error) {
 	newPeerConnectionMu.Lock()
 	defer newPeerConnectionMu.Unlock()
 	ctx, span := otel.Tracer(tracerName).Start(context.Background(), "PeerConnection")
@@ -92,7 +94,7 @@ func newPeerConnection(logger log.Logger, iceServers []webrtc.ICEServer) (*wrapp
 	}
 	// If the state change handler intends to call Close, it should call it on the wrapper.
 	wpc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
-		logger.Levelf(log.Debug, "webrtc PeerConnection state changed to %v", state)
+		logger.Debug("webrtc PeerConnection state changed", "state", state)
 		span.AddEvent("connection state changed", trace.WithAttributes(attribute.String("state", state.String())))
 	})
 	return wpc, nil
@@ -114,7 +116,7 @@ func setAndGatherLocalDescription(peerConnection *wrappedPeerConnection, sdp web
 // newOffer creates a transport and returns a WebRTC offer to be announced. See
 // https://github.com/pion/webrtc/blob/master/examples/data-channels/jsfiddle/main.go for what this is modelled on.
 func (tc *TrackerClient) newOffer(
-	logger log.Logger,
+	logger *slog.Logger,
 	offerId string,
 	infoHash [20]byte,
 ) (
@@ -134,6 +136,7 @@ func (tc *TrackerClient) newOffer(
 	if err != nil {
 		err = fmt.Errorf("creating data channel: %w", err)
 		peerConnection.Close()
+		return
 	}
 	initDataChannel(dataChannel, peerConnection, func(dc DataChannelConn, dcCtx context.Context, dcSpan trace.Span) {
 		metrics.Add("outbound offers answered with datachannel", 1)
@@ -215,7 +218,7 @@ func (tc *TrackerClient) newAnsweringPeerConnection(
 ) (
 	peerConn *wrappedPeerConnection, answer webrtc.SessionDescription, err error,
 ) {
-	peerConn, err = newPeerConnection(tc.Logger, tc.ICEServers)
+	peerConn, err = newPeerConnection(tc.slogger(), tc.ICEServers)
 	if err != nil {
 		err = fmt.Errorf("failed to create new connection: %w", err)
 		return
@@ -260,10 +263,18 @@ func initDataChannel(
 type DataChannelConn struct {
 	ioCloserFunc
 	rawDataChannel datachannel.ReadWriteCloser
+	streamReader   *bufio.Reader
+}
+
+// Buffer whole SCTP messages for smaller stream reads; messages must fit in this buffer.
+const rtcReadBufferSize = 256 * 1024
+
+func newDataChannelStreamReader(raw io.Reader) *bufio.Reader {
+	return bufio.NewReaderSize(raw, rtcReadBufferSize)
 }
 
 func (d DataChannelConn) Read(p []byte) (int, error) {
-	return d.rawDataChannel.Read(p)
+	return d.streamReader.Read(p)
 }
 
 // Limit write size for WebRTC data channels. See https://github.com/pion/datachannel/issues/59. The
@@ -315,5 +326,6 @@ func wrapDataChannel(
 			return nil
 		}),
 		rawDataChannel: dcrwc,
+		streamReader:   newDataChannelStreamReader(dcrwc),
 	}
 }

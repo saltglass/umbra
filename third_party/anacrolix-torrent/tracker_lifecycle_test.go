@@ -12,7 +12,7 @@ import (
 	"time"
 	"weak"
 
-	"github.com/stretchr/testify/require"
+	"github.com/go-quicktest/qt"
 
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/internal/testutil"
@@ -23,19 +23,25 @@ import (
 // re-adding it, replacing its trackers, and announcing on demand.
 
 // announceLog is a stub HTTP tracker that records every announce and
-// answers with a fixed peer list and interval.
+// answers with a fixed peer list and interval, or refuses every announce.
 type announceLog struct {
 	mu       sync.Mutex
 	events   []string // event of each announce, "" for a regular one
 	interval int
 	peers    []*net.TCPAddr
+	refuse   bool
 }
 
 func (l *announceLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
 	l.events = append(l.events, r.URL.Query().Get("event"))
-	interval, peers := l.interval, l.peers
+	interval, peers, refuse := l.interval, l.peers, l.refuse
 	l.mu.Unlock()
+	if refuse {
+		b, _ := bencode.Marshal(map[string]any{"failure reason": "refused by the test"})
+		_, _ = w.Write(b)
+		return
+	}
 	var compact []byte
 	for _, p := range peers {
 		compact = append(compact, p.IP.To4()...)
@@ -70,7 +76,7 @@ type dialCatcher struct {
 
 func newDialCatcher(t *testing.T) *dialCatcher {
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	require.NoError(t, err)
+	qt.Assert(t, qt.IsNil(err))
 	d := &dialCatcher{l: l}
 	t.Cleanup(func() { _ = l.Close() })
 	go func() {
@@ -96,11 +102,14 @@ func (d *dialCatcher) count() int {
 	return d.dials
 }
 
-func trackerTestClient(t *testing.T) *Client {
+func trackerTestClient(t *testing.T, configure ...func(*ClientConfig)) *Client {
 	cfg := TestingConfig(t)
 	cfg.DisableTrackers = false
+	for _, f := range configure {
+		f(cfg)
+	}
 	cl, err := NewClient(cfg)
-	require.NoError(t, err)
+	qt.Assert(t, qt.IsNil(err))
 	t.Cleanup(func() { cl.Close() })
 	return cl
 }
@@ -118,9 +127,20 @@ func greeting(t *testing.T, trackers ...string) *metainfo.MetaInfo {
 // and dials those its trackers give it.
 func addWanting(t *testing.T, cl *Client, mi *metainfo.MetaInfo) *Torrent {
 	to, err := cl.AddTorrent(mi)
-	require.NoError(t, err)
+	qt.Assert(t, qt.IsNil(err))
 	to.DownloadAll()
 	return to
+}
+
+// mustNotPanic runs f and fails the test, saying what, if it panics.
+func mustNotPanic(t *testing.T, what string, f func()) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("%s: panicked: %v", what, r)
+		}
+	}()
+	f()
 }
 
 func eventuallyTrue(t *testing.T, within time.Duration, what string, cond func() bool) {
@@ -182,24 +202,27 @@ func TestModifyTrackersStopsRemovedAndStartsNew(t *testing.T) {
 
 	to.ModifyTrackers([][]string{{keptURL, addedURL}})
 	eventuallyTrue(t, 5*time.Second, "the new tracker to be announced to", func() bool { return added.count() > 0 })
-	require.Equal(t, "started", added.snapshot()[0], "a new tracker starts with a started event")
+	qt.Assert(t, qt.Equals(added.snapshot()[0], "started"), qt.Commentf("a new tracker starts with a started event"))
 	eventuallyTrue(t, 5*time.Second, "the removed tracker to be told stopped", func() bool {
 		ev := removed.snapshot()
 		return ev[len(ev)-1] == "stopped"
 	})
 	settled := removed.count()
+	// Ask every tracker again (no tracker is asked more often than once a
+	// minute otherwise): the kept one answers, the removed one is left alone.
 	keptBefore := kept.count()
-	time.Sleep(3 * time.Second) // three intervals
-	require.Equal(t, settled, removed.count(), "the removed tracker was announced to after its stopped event")
-	require.Greater(t, kept.count(), keptBefore, "the kept tracker stopped being announced to")
+	to.Reannounce()
+	eventuallyTrue(t, 5*time.Second, "the kept tracker to be announced to again", func() bool { return kept.count() > keptBefore })
+	time.Sleep(500 * time.Millisecond)
+	qt.Assert(t, qt.Equals(removed.count(), settled), qt.Commentf("the removed tracker was announced to after its stopped event"))
 	for _, ev := range kept.snapshot()[1:] {
-		require.NotEqual(t, "started", ev, "the kept tracker was started again")
+		qt.Assert(t, qt.Not(qt.Equals(ev, "started")), qt.Commentf("the kept tracker was started again"))
 	}
 
 	// Adding the removed tracker back starts it again.
 	to.ModifyTrackers([][]string{{keptURL, addedURL, removedURL}})
 	eventuallyTrue(t, 5*time.Second, "the re-added tracker to be announced to", func() bool { return removed.count() > settled })
-	require.Equal(t, "started", removed.snapshot()[settled])
+	qt.Assert(t, qt.Equals(removed.snapshot()[settled], "started"))
 }
 
 // Reannounce asks every tracker now, whatever interval it asked for, with a
@@ -211,21 +234,21 @@ func TestReannounce(t *testing.T) {
 	defer to.Drop()
 	eventuallyTrue(t, 5*time.Second, "the first announce", func() bool { return log.count() == 1 })
 	time.Sleep(500 * time.Millisecond)
-	require.Equal(t, 1, log.count(), "announced again before the half-hour interval")
+	qt.Assert(t, qt.Equals(log.count(), 1), qt.Commentf("announced again before the half-hour interval"))
 
 	to.Reannounce()
 	eventuallyTrue(t, 5*time.Second, "the reannounce", func() bool { return log.count() == 2 })
-	require.Equal(t, "", log.snapshot()[1], "a reannounce is a regular announce")
+	qt.Assert(t, qt.Equals(log.snapshot()[1], ""), qt.Commentf("a reannounce is a regular announce"))
 	// And it doesn't keep announcing: the interval applies again.
 	time.Sleep(time.Second)
-	require.Equal(t, 2, log.count())
+	qt.Assert(t, qt.Equals(log.count(), 2))
 }
 
 // Reannounce on a dropped torrent, or one without trackers, does nothing.
 func TestReannounceWithNothingToDo(t *testing.T) {
 	cl := trackerTestClient(t)
 	to, err := cl.AddTorrent(greeting(t))
-	require.NoError(t, err)
+	qt.Assert(t, qt.IsNil(err))
 	to.Reannounce()
 	to.Drop()
 	to.Reannounce()
@@ -258,24 +281,33 @@ func TestReAddAfterTheDroppedTorrentWasCollected(t *testing.T) {
 	second := addWanting(t, cl, mi)
 	defer second.Drop()
 	eventuallyTrue(t, 5*time.Second, "the re-added torrent's announce", func() bool { return log.count() > before })
-	require.Equal(t, "started", log.snapshot()[before], "the re-added torrent starts afresh")
+	qt.Assert(t, qt.Equals(log.snapshot()[before], "started"), qt.Commentf("the re-added torrent starts afresh"))
 }
 
 // Dropping one torrent must not stop the client announcing for the others.
 // Unfixed, the dropped torrent's finished entry kept a zero "next announce"
 // time, which became the dispatcher timer's deadline, so the timer never
-// fired again for any tracker.
+// fired again for an announce due later (one due at once still went out).
+// No tracker is asked twice within a minute, so the announces due later
+// here are retries: the other torrent's tracker refuses every announce, and
+// the client retries it every 200 ms.
 func TestDroppingATorrentDoesNotStallOtherAnnounces(t *testing.T) {
 	gone, goneURL := startAnnounceLog(t, 1)
 	stays, staysURL := startAnnounceLog(t, 1)
-	cl := trackerTestClient(t)
+	stays.refuse = true
+	cl := trackerTestClient(t, func(cfg *ClientConfig) {
+		cfg.FailedAnnounceMinInterval = 200 * time.Millisecond
+		cfg.FailedAnnounceMaxInterval = 200 * time.Millisecond
+	})
 	dropped := addWanting(t, cl, greeting(t, goneURL))
 	// A second torrent of different content, on another tracker.
 	other := otherTorrent(t, "a different greeting, long enough to be its own torrent")
 	other.AnnounceList = [][]string{{staysURL}}
 	kept := addWanting(t, cl, other)
 	defer kept.Drop()
-	eventuallyTrue(t, 5*time.Second, "both trackers announced to", func() bool { return gone.count() > 0 && stays.count() > 0 })
+	eventuallyTrue(t, 5*time.Second, "both trackers announced to, the refusing one again", func() bool {
+		return gone.count() > 0 && stays.count() > 1
+	})
 
 	dropped.Drop()
 	eventuallyTrue(t, 5*time.Second, "the dropped torrent's stopped", func() bool {
@@ -284,8 +316,9 @@ func TestDroppingATorrentDoesNotStallOtherAnnounces(t *testing.T) {
 	})
 	runtime.KeepAlive(dropped) // see TestTrackerPeersReachTorrentReAddedAfterDrop
 	before := stays.count()
-	time.Sleep(3 * time.Second) // three intervals
-	require.Greater(t, stays.count(), before+1, "the other torrent stopped being announced after the drop")
+	eventuallyTrue(t, 5*time.Second, "the refusing tracker to be retried after the drop", func() bool {
+		return stays.count() > before+2
+	})
 }
 
 // otherTorrent is a one-file torrent of content, whose data the client
@@ -293,13 +326,13 @@ func TestDroppingATorrentDoesNotStallOtherAnnounces(t *testing.T) {
 func otherTorrent(t *testing.T, content string) *metainfo.MetaInfo {
 	dir := t.TempDir()
 	p := dir + "/other.txt"
-	require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+	qt.Assert(t, qt.IsNil(os.WriteFile(p, []byte(content), 0o600)))
 	info := metainfo.Info{PieceLength: 16 << 10}
-	require.NoError(t, info.BuildFromFilePath(p))
+	qt.Assert(t, qt.IsNil(info.BuildFromFilePath(p)))
 	mi := &metainfo.MetaInfo{}
 	var err error
 	mi.InfoBytes, err = bencode.Marshal(info)
-	require.NoError(t, err)
+	qt.Assert(t, qt.IsNil(err))
 	return mi
 }
 
@@ -321,7 +354,7 @@ func TestALatePieceCheckOfADroppedTorrentDoesNotPanic(t *testing.T) {
 		return ev[len(ev)-1] == "stopped"
 	})
 	// What the late piece hasher does when it lets go of the client's lock.
-	require.NotPanics(t, func() {
+	mustNotPanic(t, "a late announce update for the dropped torrent", func() {
 		cl.lock()
 		dropped.deferUpdateRegularTrackerAnnouncing()
 		cl.unlock()

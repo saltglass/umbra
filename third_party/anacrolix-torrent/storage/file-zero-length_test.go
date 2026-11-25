@@ -13,10 +13,11 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 )
 
-// Umbra (PATCHES.md, change 9): a piece with an empty file inside it is read
-// and written whole. The default file io maps files into memory, and an
-// empty file can't be mapped, so the piece used to stop at the empty file:
-// it never checked as good, and the torrent never finished.
+// Umbra (PATCHES.md, change 9, now upstream's #1248): a piece with an empty
+// file inside it is read and written whole. The default file io maps files
+// into memory, and an empty file can't be mapped, so in v1.61.0 the piece
+// stopped at the empty file: it never checked as good, and the torrent
+// never finished.
 func TestAPieceWithAnEmptyFileInsideIt(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "T")

@@ -5,12 +5,12 @@ package storage
 import (
 	"errors"
 	"fmt"
-	"github.com/anacrolix/sync"
 	"io"
 	"io/fs"
-	"log/slog"
 	"os"
 	"sync/atomic"
+
+	"github.com/anacrolix/sync"
 
 	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/missinggo/v2/panicif"
@@ -22,22 +22,21 @@ import (
 const lockHandleOperations = false
 
 func init() {
+	// Resolve the environment variable when storage is instantiated rather than during package init,
+	// so applications can still configure it from their own init or main functions.
+	defaultFileIo = newDefaultFileIo
+}
+
+func newDefaultFileIo() fileIo {
 	s, ok := os.LookupEnv("TORRENT_STORAGE_DEFAULT_FILE_IO")
 	if !ok {
-		defaultFileIo = func() fileIo {
-			return &mmapFileIo{}
-		}
-		return
+		return &mmapFileIo{modes: defaultFileModes}
 	}
 	switch s {
 	case "mmap":
-		defaultFileIo = func() fileIo {
-			return &mmapFileIo{}
-		}
+		return &mmapFileIo{modes: defaultFileModes}
 	case "classic":
-		defaultFileIo = func() fileIo {
-			return classicFileIo{}
-		}
+		return newClassicFileIo()
 	default:
 		panic(s)
 	}
@@ -45,20 +44,46 @@ func init() {
 
 type mmapFileIo struct {
 	mu sync.RWMutex
-	// We could automatically expire fileMmaps by using weak.Pointers? Currently the store never
+	// We could automatically expire fileMmaps by using weak.Pointers? Currently, the store never
 	// relinquishes its extra ref so we never clean up anyway.
-	paths map[string]*fileMmap
+	paths  map[string]*fileMmap
+	closed bool
+	modes  fileModes
+}
+
+func (me *mmapFileIo) setModes(modes fileModes) { me.modes = modes }
+
+func (me *mmapFileIo) Close() error {
+	me.mu.Lock()
+	defer me.mu.Unlock()
+	for name := range me.paths {
+		me.closeName(name)
+	}
+	me.paths = nil
+	me.closed = true
+	return nil
+}
+
+func (me *mmapFileIo) closeWriters() (closedPaths []string, remaining int, err error) {
+	return nil, 0, nil
+}
+
+func (me *mmapFileIo) closedErr() error {
+	if me.closed {
+		return fs.ErrClosed
+	}
+	return nil
 }
 
 func (me *mmapFileIo) rename(from, to string) (err error) {
 	me.mu.Lock()
 	defer me.mu.Unlock()
-	me.close(from)
-	me.close(to)
-	return os.Rename(from, to)
+	me.closeName(from)
+	me.closeName(to)
+	return renameNoReplace(from, to)
 }
 
-func (me *mmapFileIo) close(name string) {
+func (me *mmapFileIo) closeName(name string) {
 	v, ok := me.paths[name]
 	if ok {
 		// We're forcibly closing the handle. Leave the store's ref intact so we're the only one
@@ -67,20 +92,6 @@ func (me *mmapFileIo) close(name string) {
 		panicif.Err(v.close())
 		g.MustDelete(me.paths, name)
 	}
-}
-
-// closeAll drops the io's own reference to every file it has mapped (Umbra,
-// change 10): each is unmapped and closed now, or when the last handle still
-// reading it is done.
-func (me *mmapFileIo) closeAll() {
-	me.mu.Lock()
-	defer me.mu.Unlock()
-	for name, v := range me.paths {
-		if err := v.dec(); err != nil {
-			slog.Warn("closing a mapped file", "file", name, "err", err)
-		}
-	}
-	me.paths = nil
 }
 
 func (me *mmapFileIo) flush(name string, offset, nbytes int64) error {
@@ -107,6 +118,7 @@ type fileMmap struct {
 	f        *os.File
 	refs     atomic.Int32
 	writable bool
+	closed   bool
 }
 
 func (me *fileMmap) dec() error {
@@ -123,8 +135,10 @@ func (me *fileMmap) close() (err error) {
 	// file storage implementation (like with NewReader, which don't provide for it).
 	me.mu.Lock()
 	defer me.mu.Unlock()
-	// There's no double-close protection here. Not sure if that's an issue. Probably not since we
-	// don't evict the store's reference anywhere for now.
+	if me.closed {
+		return
+	}
+	me.closed = true
 	return errors.Join(me.m.Unmap(), me.f.Close())
 }
 
@@ -132,7 +146,7 @@ func (me *fileMmap) inc() {
 	panicif.LessThanOrEqual(me.refs.Add(1), 0)
 }
 
-func (me *mmapFileIo) openForSharedRead(name string) (_ sharedFileIf, err error) {
+func (me *mmapFileIo) openForSharedRead(name string) (_ sharableReader, err error) {
 	return me.openReadOnly(name)
 }
 
@@ -149,6 +163,10 @@ func (me *mmapFileIo) openForRead(name string) (_ fileReader, err error) {
 func (me *mmapFileIo) openReadOnly(name string) (_ *mmapSharedFileHandle, err error) {
 	me.mu.Lock()
 	defer me.mu.Unlock()
+	err = me.closedErr()
+	if err != nil {
+		return
+	}
 	v, ok := me.paths[name]
 	if ok {
 		return newMmapFile(v), nil
@@ -170,6 +188,10 @@ func (me *mmapFileIo) openReadOnly(name string) (_ *mmapSharedFileHandle, err er
 func (me *mmapFileIo) openForWrite(name string, size int64) (_ fileWriter, err error) {
 	me.mu.Lock()
 	defer me.mu.Unlock()
+	err = me.closedErr()
+	if err != nil {
+		return
+	}
 	v, ok := me.paths[name]
 	if ok {
 		if int64(len(v.m)) == size && v.writable {
@@ -181,7 +203,7 @@ func (me *mmapFileIo) openForWrite(name string, size int64) (_ fileWriter, err e
 		}
 	}
 	// TODO: A bunch of this can be done without holding the lock.
-	f, err := openFileExtra(name, os.O_RDWR)
+	f, err := openFileExtra(name, os.O_RDWR, me.modes)
 	if err != nil {
 		return
 	}
@@ -343,13 +365,14 @@ func (me *mmapFileHandle) seekDataOrEof(offset int64) (ret int64, err error) {
 	if lockHandleOperations {
 		mu.RUnlock()
 	}
-	if err == nil {
+	switch err {
+	case nil:
 		me.pos = ret
-	} else if err == io.EOF {
+	case io.EOF:
 		err = nil
 		ret = int64(len(me.shared.f.m))
 		me.pos = ret
-	} else {
+	default:
 		ret = me.pos
 	}
 	return

@@ -6,7 +6,7 @@ import (
 	"io"
 	"reflect"
 
-	"github.com/anacrolix/missinggo/expect"
+	"github.com/anacrolix/missinggo/v2/expect"
 )
 
 //----------------------------------------------------------------------------
@@ -33,7 +33,7 @@ func (e *UnmarshalInvalidArgError) Error() string {
 		return "bencode: Unmarshal(nil)"
 	}
 
-	if e.Type.Kind() != reflect.Ptr {
+	if e.Type.Kind() != reflect.Pointer {
 		return "bencode: Unmarshal(non-pointer " + e.Type.String() + ")"
 	}
 	return "bencode: Unmarshal(nil " + e.Type.String() + ")"
@@ -110,7 +110,9 @@ type Marshaler interface {
 }
 
 // Any type which implements this interface, will be unmarshaled using the
-// specified method.
+// specified method. The slice passed to UnmarshalBencode is only valid for the duration of the call
+// (it aliases the decoder's internal buffer), so it must be copied to be retained, and must not be
+// modified.
 type Unmarshaler interface {
 	UnmarshalBencode([]byte) error
 }

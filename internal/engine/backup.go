@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 	"go.etcd.io/bbolt"
@@ -216,7 +217,7 @@ func (r *Restore) Finish() (int, error) {
 		ih := metainfo.NewHashFromHex(hash)
 		for i := range len(bits) * 8 {
 			if bits[i/8]&(0x80>>(i%8)) != 0 {
-				if err := pc.Set(metainfo.PieceKey{InfoHash: ih, Index: i}, true); err != nil {
+				if err := pc.Set(metainfo.PieceKey{InfoHash: ih, Index: i}, g.Some(true)); err != nil {
 					return 0, err
 				}
 			}

@@ -2,9 +2,10 @@ package indexed
 
 import (
 	g "github.com/anacrolix/generics"
-	"github.com/anacrolix/generics/option"
 	"github.com/anacrolix/missinggo/v2/panicif"
 )
+
+type InsteadOf[R any] func(old, new g.Option[R]) g.Option[R]
 
 type triggerFunc[R any] func(old, new g.Option[R])
 
@@ -51,14 +52,14 @@ func NewFullMappedIndex[F, T comparable](
 	from.addIndex(
 		index,
 		func(old, new g.Option[F]) {
-			index.Change(option.Map(mapFunc, old), option.Map(mapFunc, new))
+			index.Change(old.Map(mapFunc), new.Map(mapFunc))
 			panicif.NotEq(from.Len(), index.Len())
 		},
 	)
 	return index
 }
 
-func (me *table[R]) addIndex(index genericRelation, trigger triggerFunc[R]) {
-	me.indexes = append(me.indexes, index)
+//nolint:unused // false positive with generics: implements tableInterface, called via interface
+func (me *table[R]) addIndex(_ genericRelation, trigger triggerFunc[R]) {
 	me.indexTriggers = append(me.indexTriggers, trigger)
 }

@@ -5,10 +5,8 @@ import (
 	"cmp"
 	"container/heap"
 	"context"
-	"crypto/sha1"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"iter"
 	"log/slog"
@@ -22,28 +20,25 @@ import (
 	"text/tabwriter"
 	"time"
 	"unique"
-	"unsafe"
 	"weak"
 
-	"github.com/RoaringBitmap/roaring"
+	"github.com/RoaringBitmap/roaring/v2"
 	"github.com/anacrolix/chansync"
 	"github.com/anacrolix/chansync/events"
 	"github.com/anacrolix/dht/v2"
-	. "github.com/anacrolix/generics"
 	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/log"
 	"github.com/anacrolix/missinggo/v2"
-	"github.com/anacrolix/missinggo/v2/bitmap"
 	"github.com/anacrolix/missinggo/v2/panicif"
 	"github.com/anacrolix/missinggo/v2/pubsub"
 	"github.com/anacrolix/multiless"
 	"github.com/anacrolix/sync"
-	"github.com/pion/webrtc/v4"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
 
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/internal/check"
+	chunkpool "github.com/anacrolix/torrent/internal/chunk-pool"
 	"github.com/anacrolix/torrent/internal/nestedmaps"
 	request_strategy "github.com/anacrolix/torrent/internal/request-strategy"
 	"github.com/anacrolix/torrent/merkle"
@@ -57,7 +52,6 @@ import (
 	"github.com/anacrolix/torrent/types/infohash"
 	infohash_v2 "github.com/anacrolix/torrent/types/infohash-v2"
 	"github.com/anacrolix/torrent/webseed"
-	"github.com/anacrolix/torrent/webtorrent"
 )
 
 var errTorrentClosed = errors.New("torrent closed")
@@ -101,22 +95,26 @@ type Torrent struct {
 	infoHash   g.Option[metainfo.Hash]
 	infoHashV2 g.Option[infohash_v2.T]
 
-	pieces []Piece
+	pieces []pieceState
 
 	// The order pieces are requested if there's no stronger reason like availability or priority.
 	pieceRequestOrder []int
-	// Values are the piece indices that changed.
+	// Values are the piece indices that changed.Ø
 	pieceStateChanges pubsub.PubSub[PieceStateChange]
 	// The size of chunks to request from peers over the wire. This is
 	// normally 16KiB by convention these days.
 	chunkSize pp.Integer
-	chunkPool sync.Pool
+	chunkPool chunkpool.Pool
 	// Total length of the torrent in bytes. Stored because it's not O(1) to
 	// get this from the info dict.
-	_length Option[int64]
+	_length g.Option[int64]
 
 	// The storage to open when the info dict becomes available.
 	storageOpener *storage.Client
+	// Don't open storage when the info arrives, wait for OpenStorage.
+	deferStorageOpen bool
+	// OpenStorage is opening storage with the client lock released.
+	storageOpening bool
 	// Storage for torrent data.
 	storage *storage.Torrent
 	// Read-locked for using storage, and write-locked for Closing.
@@ -135,6 +133,8 @@ type Torrent struct {
 	fileSegmentsIndex g.Option[segments.Index]
 
 	_chunksPerRegularPiece chunkIndexType
+	// Info.NumPieces walks a v2 file tree per call, and webseeds call it constantly.
+	_numPieces pieceIndex
 
 	webSeeds map[webseedUrlKey]*webseedPeer
 	// Active peer connections, running message stream loops. TODO: Make this open (not-closed)
@@ -175,18 +175,21 @@ type Torrent struct {
 	gotMetainfoC chan struct{}
 
 	readers                map[*reader]struct{}
-	_readerNowPieces       bitmap.Bitmap
-	_readerReadaheadPieces bitmap.Bitmap
+	_readerNowPieces       typedRoaring.Bitmap[pieceIndex]
+	_readerReadaheadPieces typedRoaring.Bitmap[pieceIndex]
 
 	// A cache of pieces we need to get. Calculated from various piece and file priorities and
 	// completion states elsewhere. Includes piece data and piece v2 hashes. Used for efficient set
 	// logic with peer pieces.
-	_pendingPieces roaring.Bitmap
+	_pendingPieces typedRoaring.Bitmap[pieceIndex]
 	// A cache of completed piece indices.
-	_completedPieces roaring.Bitmap
+	_completedPieces typedRoaring.Bitmap[pieceIndex]
 	// Pieces that need to be hashed.
 	piecesQueuedForHash typedRoaring.Bitmap[pieceIndex]
-	activePieceHashes   int
+	// The queued pieces that were just downloaded, as opposed to data already in storage being
+	// checked. They are hashed first.
+	piecesDownloadedForHash typedRoaring.Bitmap[pieceIndex]
+	activePieceHashes       int
 
 	connsWithAllPieces map[*Peer]struct{}
 
@@ -209,7 +212,7 @@ type Torrent struct {
 	smartBanCache smartBanCache
 
 	// Large allocations reused between request state updates.
-	requestPieceStates []g.Option[request_strategy.PieceRequestOrderState]
+	requestPieceStates peerRequestPieceStates
 	requestIndexes     []RequestIndex
 
 	// Disable actions after updating piece priorities, for benchmarking.
@@ -229,9 +232,11 @@ type torrentTrackerAnnouncerKey struct {
 }
 
 func (me torrentTrackerAnnouncerKey) Compare(other torrentTrackerAnnouncerKey) int {
-	return cmp.Or(
-		me.ShortInfohash.Compare(other.ShortInfohash),
-		cmp.Compare(me.url, other.url))
+	ret := me.ShortInfohash.Compare(other.ShortInfohash)
+	if ret != 0 {
+		return ret
+	}
+	return cmp.Compare(me.url, other.url)
 }
 
 // Has the modified scheme for announcer-per-IP protocol and such-forth.
@@ -260,7 +265,7 @@ func (t *Torrent) decPieceAvailability(i pieceIndex) {
 	if !t.haveInfo() {
 		return
 	}
-	p := t.piece(i)
+	p := &t.pieces[i]
 	if p.relativeAvailability <= 0 {
 		panic(p.relativeAvailability)
 	}
@@ -271,18 +276,17 @@ func (t *Torrent) decPieceAvailability(i pieceIndex) {
 func (t *Torrent) incPieceAvailability(i pieceIndex) {
 	// If we don't have the info, this should be reconciled when we do.
 	if t.haveInfo() {
-		p := t.piece(i)
-		p.relativeAvailability++
+		t.pieces[i].relativeAvailability++
 		t.updatePieceRequestOrderPiece(i)
 	}
 }
 
-func (t *Torrent) readerNowPieces() bitmap.Bitmap {
-	return t._readerNowPieces
+func (t *Torrent) readerNowPieces() *typedRoaring.Bitmap[pieceIndex] {
+	return &t._readerNowPieces
 }
 
-func (t *Torrent) readerReadaheadPieces() bitmap.Bitmap {
-	return t._readerReadaheadPieces
+func (t *Torrent) readerReadaheadPieces() *typedRoaring.Bitmap[pieceIndex] {
+	return &t._readerReadaheadPieces
 }
 
 func (t *Torrent) ignorePieceForRequests(i pieceIndex) bool {
@@ -332,27 +336,23 @@ func (t *Torrent) KnownSwarm() (ks []PeerInfo) {
 
 func (t *Torrent) setChunkSize(size pp.Integer) {
 	t.chunkSize = size
-	t.chunkPool = sync.Pool{
-		New: func() interface{} {
-			b := make([]byte, size)
-			return &b
-		},
-	}
+	t.chunkPool.SetSize(size.Int())
 }
 
+var _ pp.ChunkBufferPool = (*chunkpool.Pool)(nil)
+
 func (t *Torrent) pieceComplete(piece pieceIndex) bool {
-	return t._completedPieces.Contains(bitmap.BitIndex(piece))
+	return t._completedPieces.Contains(piece)
 }
 
 func (t *Torrent) pieceCompleteUncached(piece pieceIndex) (ret storage.Completion) {
-	p := t.piece(piece)
-	if t.ignoreUnverifiedPieceCompletion && p.numVerifies == 0 {
+	if t.ignoreUnverifiedPieceCompletion && t.pieces[piece].numVerifies == 0 {
 		return
 	}
 	if t.storage == nil {
 		return storage.Completion{Complete: false, Ok: false}
 	}
-	return p.Storage().Completion()
+	return t.piece(piece).Storage().Completion()
 }
 
 func (t *Torrent) appendUnclosedConns(ret []*PeerConn) []*PeerConn {
@@ -400,6 +400,9 @@ func (t *Torrent) addPeer(p PeerInfo) (added bool) {
 			torrent.Add("excess reserve peers discarded", 1)
 		}
 	}
+	if added {
+		cl.event.Broadcast()
+	}
 	return
 }
 
@@ -417,7 +420,7 @@ func (t *Torrent) saveMetadataPiece(index int, data []byte) {
 	if t.haveInfo() {
 		return
 	}
-	if index >= len(t.metadataCompletedChunks) {
+	if index < 0 || index >= len(t.metadataCompletedChunks) {
 		t.logger.Printf("%s: ignoring metadata piece %d", t, index)
 		return
 	}
@@ -430,8 +433,13 @@ func (t *Torrent) metadataPieceCount() int {
 }
 
 func (t *Torrent) haveMetadataPiece(piece int) bool {
+	if piece < 0 {
+		return false
+	}
 	if t.haveInfo() {
-		return (1<<14)*piece < len(t.metadataBytes)
+		// Compare against the piece count rather than multiplying the index by the piece size,
+		// which can overflow for peer-supplied indexes.
+		return piece < t.metadataPieceCount()
 	} else {
 		return piece < len(t.metadataCompletedChunks) && t.metadataCompletedChunks[piece]
 	}
@@ -442,22 +450,17 @@ func (t *Torrent) metadataSize() int {
 }
 
 func (t *Torrent) makePieces() {
-	t.pieces = make([]Piece, t.info.NumPieces())
+	t.pieces = make([]pieceState, t.numPieces())
+	files := *t.files
+	// The hash and end file index are derived on demand from the info and the following piece, so
+	// only the begin file index is stored here. Piece offsets and file offsets both increase, so a
+	// piece's begin file is never before the previous piece's: carry the index forward instead of
+	// rescanning from the first file every time, which is O(pieces * files) for a torrent with many
+	// leading empty files.
+	beginFile := 0
 	for i := range t.pieces {
-		piece := &t.pieces[i]
-		piece.t = t
-		piece.index = i
-		piece.noPendingWrites.L = &piece.pendingWritesMutex
-		if t.info.HasV1() {
-			piece.hash = (*metainfo.Hash)(unsafe.Pointer(
-				unsafe.SliceData(t.info.Pieces[i*sha1.Size : (i+1)*sha1.Size])))
-		}
-		files := *t.files
-		// TODO: This can be done more efficiently by retaining a file iterator between loops.
-		beginFile := pieceFirstFileIndex(piece.torrentBeginOffset(), files)
-		endFile := pieceEndFileIndex(piece.torrentEndOffset(), files)
-		piece.beginFile = beginFile
-		piece.endFile = endFile
+		beginFile = pieceFirstFileIndex(t.piece(i).torrentBeginOffset(), files, beginFile)
+		t.pieces[i].beginFile = int32(beginFile)
 	}
 }
 
@@ -521,26 +524,16 @@ func (t *Torrent) AddPieceLayers(layers map[string]string) (errs []error) {
 	return t.addPieceLayersLocked(layers)
 }
 
-// Returns the index of the first file containing the piece. files must be
-// ordered by offset.
-func pieceFirstFileIndex(pieceOffset int64, files []*File) int {
-	for i, f := range files {
-		if f.offset+f.length > pieceOffset {
+// Returns the index of the first file containing the piece at pieceOffset. files must be ordered by
+// offset. The scan starts at from, which callers advance across increasing piece offsets since the
+// result never decreases; 0 is always a safe value for from.
+func pieceFirstFileIndex(pieceOffset int64, files []*File, from int) int {
+	for i := from; i < len(files); i++ {
+		if files[i].offset+files[i].length > pieceOffset {
 			return i
 		}
 	}
 	return 0
-}
-
-// Returns the index after the last file containing the piece. files must be
-// ordered by offset.
-func pieceEndFileIndex(pieceEndOffset int64, files []*File) int {
-	for i, f := range files {
-		if f.offset >= pieceEndOffset {
-			return i
-		}
-	}
-	return len(files)
 }
 
 func (t *Torrent) cacheLength() {
@@ -548,7 +541,7 @@ func (t *Torrent) cacheLength() {
 	for _, f := range t.info.UpvertedFiles() {
 		l += f.Length
 	}
-	t._length = Some(l)
+	t._length = g.Some(l)
 }
 
 // TODO: This shouldn't fail for storage reasons. Instead we should handle storage failure
@@ -557,7 +550,8 @@ func (t *Torrent) setInfo(info *metainfo.Info) error {
 	if err := validateInfo(info); err != nil {
 		return fmt.Errorf("bad info: %w", err)
 	}
-	if t.storageOpener != nil {
+	info.CachePieceLengths()
+	if t.storageOpener != nil && !t.deferStorageOpen {
 		var err error
 		ctx := log.ContextWithLogger(context.Background(), t.logger)
 		t.storage, err = t.storageOpener.OpenTorrent(ctx, info, *t.canonicalShortInfohash())
@@ -566,6 +560,7 @@ func (t *Torrent) setInfo(info *metainfo.Info) error {
 		}
 	}
 	t.nameMu.Lock()
+	t._numPieces = info.NumPieces()
 	t.info = info
 	panicif.True(t.fileSegmentsIndex.Set(info.FileSegmentsIndex()).Ok)
 	t.getInfoCtxCancel(errors.New("got info"))
@@ -589,8 +584,7 @@ func (t *Torrent) pieceRequestOrderKey(i int) request_strategy.PieceRequestOrder
 // This seems to be all the follow-up tasks after info is set, that can't fail.
 func (t *Torrent) onSetInfo() {
 	t.pieceRequestOrder = rand.Perm(t.numPieces())
-	t.initPieceRequestOrder()
-	MakeSliceWithLength(&t.requestPieceStates, t.numPieces())
+	t.requestPieceStates.Reset()
 	for i := range t.pieces {
 		p := &t.pieces[i]
 		// Need to add relativeAvailability before updating piece completion, as that may result in
@@ -598,23 +592,96 @@ func (t *Torrent) onSetInfo() {
 		if p.relativeAvailability != 0 {
 			panic(p.relativeAvailability)
 		}
-		p.relativeAvailability = t.selectivePieceAvailabilityFromPeers(i)
-		t.addRequestOrderPiece(i)
-		t.setInitialPieceCompletionFromStorage(i)
-		t.queueInitialPieceCheck(i)
+		p.relativeAvailability = int32(t.selectivePieceAvailabilityFromPeers(i))
+	}
+	t.requestState = make(map[RequestIndex]requestState)
+	if t.storage != nil {
+		t.onStorageOpened()
 	}
 	t.cl.event.Broadcast()
 	close(t.gotMetainfoC)
 	t.updateWantPeersEvent()
-	t.requestState = make(map[RequestIndex]requestState)
-	panicif.Err(t.startPieceHashers())
 	t.iterPeers(func(p *Peer) {
 		p.onGotInfo(t.info)
 		p.onNeedUpdateRequests("onSetInfo")
 	})
 }
 
-// Checks the info bytes hash to expected values. Fills in any missing infohashes.
+// Sets up the state that depends on storage, once there is both info and storage.
+func (t *Torrent) onStorageOpened() {
+	t.initPieceRequestOrder()
+	for i := range t.pieces {
+		t.addRequestOrderPiece(i)
+		t.setInitialPieceCompletionFromStorage(i)
+		t.queueInitialPieceCheck(i)
+	}
+	panicif.Err(t.startPieceHashers())
+}
+
+// Opens storage for a Torrent added with AddTorrentOpts.DeferStorageOpen. The info must be
+// available, see Torrent.GotInfo. If impl is nil, the storage the Torrent was added with is used
+// (AddTorrentOpts.Storage, or the Client's default). The storage is opened without holding the
+// Client lock. It's an error to call this more than once successfully, or on a Torrent that
+// doesn't defer opening storage.
+func (t *Torrent) OpenStorage(ctx context.Context, impl storage.ClientImpl) (err error) {
+	t.cl.lock()
+	err = t.checkCanOpenStorage()
+	if err != nil {
+		t.cl.unlock()
+		return
+	}
+	opener := t.storageOpener
+	if impl != nil {
+		opener = storage.NewClient(impl)
+	}
+	info := t.info
+	infoHash := *t.canonicalShortInfohash()
+	t.storageOpening = true
+	t.cl.unlock()
+	ctx = log.ContextWithLogger(ctx, t.logger)
+	ts, err := opener.OpenTorrent(ctx, info, infoHash)
+	t.cl.lock()
+	defer t.cl.unlock()
+	t.storageOpening = false
+	if err != nil {
+		return fmt.Errorf("opening torrent storage: %w", err)
+	}
+	if t.closed.IsSet() {
+		if ts.Close != nil {
+			err = ts.Close()
+		}
+		return errors.Join(errTorrentClosed, err)
+	}
+	t.storage = ts
+	t.onStorageOpened()
+	t.iterPeers(func(p *Peer) {
+		p.onNeedUpdateRequests("OpenStorage")
+	})
+	t.cl.event.Broadcast()
+	return nil
+}
+
+func (t *Torrent) checkCanOpenStorage() error {
+	if t.closed.IsSet() {
+		return errTorrentClosed
+	}
+	if !t.deferStorageOpen {
+		return errors.New("torrent doesn't defer opening storage")
+	}
+	if !t.haveInfo() {
+		return errors.New("torrent info not available")
+	}
+	if t.storage != nil || t.storageOpening {
+		return errors.New("storage already opened")
+	}
+	if t.storageOpener == nil {
+		return errors.New("no storage")
+	}
+	return nil
+}
+
+// Checks the info bytes hash to expected values. Fills in any missing infohashes. TODO: Add a test
+// checking what happens if you try to apply the wrong info bytes.
 func (t *Torrent) hashInfoBytes(b []byte, info *metainfo.Info) error {
 	v1Hash := infohash.HashBytes(b)
 	v2Hash := infohash_v2.HashBytes(b)
@@ -635,6 +702,8 @@ func (t *Torrent) hashInfoBytes(b []byte, info *metainfo.Info) error {
 				cl.torrentsByShortHash[v1Hash] = t
 				t.infoHash.Set(v1Hash)
 			}
+		} else {
+			return errors.New("info bytes don't match v1 infohash or truncated v2 infohash")
 		}
 	} else if t.infoHash.Ok && t.infoHashV2.Ok {
 		if v1Hash != t.infoHash.Value {
@@ -658,7 +727,7 @@ func (t *Torrent) hashInfoBytes(b []byte, info *metainfo.Info) error {
 }
 
 // Called when metadata for a torrent becomes available.
-func (t *Torrent) setInfoBytesLocked(b []byte) (err error) {
+func (t *Torrent) setInfoBytesLocked(b []byte, pieceLayers map[string]string) (err error) {
 	var info metainfo.Info
 	err = bencode.Unmarshal(b, &info)
 	if err != nil {
@@ -675,6 +744,13 @@ func (t *Torrent) setInfoBytesLocked(b []byte) (err error) {
 		return nil
 	}
 	err = t.setInfo(&info)
+	if err != nil {
+		return
+	}
+	// Apply any known piece hashes before onSetInfo computes initial piece priorities and
+	// pending state, so pieces aren't briefly treated as pending-but-unhashed (which for v2
+	// torrents disagrees with the piece request order until the hashes are applied).
+	err = errors.Join(t.addPieceLayersLocked(pieceLayers)...)
 	if err != nil {
 		return
 	}
@@ -709,14 +785,48 @@ func (t *Torrent) haveAllMetadataPieces() bool {
 	return true
 }
 
-// TODO: Propagate errors to disconnect peer.
+func checkMetadataSize(size int) error {
+	// Compare as int: converting to uint32 first truncates sizes >= 1<<32 (and wraps negatives) so
+	// they would pass, then make() would either panic or allocate gigabytes.
+	if size < 0 || size > int(maxMetadataSize) {
+		return log.WithLevel(log.Warning, errors.New("bad size"))
+	}
+	return nil
+}
+
+// Picks the metadata size claimed by the most conns. Changing size discards metadata progress, so
+// the current size is kept unless another size has strictly more support, rather than whichever
+// peer spoke last.
+func (t *Torrent) updateMetadataSize() {
+	if t.haveInfo() || t.closed.IsSet() {
+		return
+	}
+	counts := make(map[int]int)
+	for c := range t.conns {
+		if c.peerMetadataSize != 0 {
+			counts[c.peerMetadataSize]++
+		}
+	}
+	best := len(t.metadataBytes)
+	for size, count := range counts {
+		if count > counts[best] {
+			best = size
+		}
+	}
+	if best == 0 {
+		return
+	}
+	// Sizes are checked before being recorded on conns.
+	panicif.Err(t.setMetadataSize(best))
+}
+
 func (t *Torrent) setMetadataSize(size int) (err error) {
 	if t.haveInfo() {
 		// We already know the correct metadata size.
 		return
 	}
-	if uint32(size) > maxMetadataSize {
-		return log.WithLevel(log.Warning, errors.New("bad size"))
+	if err = checkMetadataSize(size); err != nil {
+		return
 	}
 	if len(t.metadataBytes) == size {
 		return
@@ -751,17 +861,18 @@ func (t *Torrent) name() string {
 }
 
 func (t *Torrent) pieceState(index pieceIndex) (ret PieceState) {
-	p := &t.pieces[index]
+	p := t.piece(index)
+	s := p.state()
 	ret.Priority = p.effectivePriority()
 	ret.Completion = p.completion()
 	ret.QueuedForHash = p.queuedForHash()
-	ret.Hashing = p.hashing
+	ret.Hashing = s.check == pieceCheckHashing
 	ret.Checking = ret.QueuedForHash || ret.Hashing
-	ret.Marking = p.marking
+	ret.Marking = s.check == pieceCheckMarking
 	if ret.Ok && !ret.Complete && t.piecePartiallyDownloaded(index) {
 		ret.Partial = true
 	}
-	if t.info.HasV2() && !p.hashV2.Ok && p.hasPieceLayer() {
+	if t.info.HasV2() && s.hashV2 == nil && p.hasPieceLayer() {
 		ret.MissingPieceLayerHash = true
 	}
 	return
@@ -797,7 +908,7 @@ func (t *Torrent) pieceAvailabilityRuns() (ret []pieceAvailabilityRun) {
 		ret = append(ret, pieceAvailabilityRun{Availability: el.(int), Count: int(count)})
 	})
 	for i := range t.pieces {
-		rle.Append(t.pieces[i].availability(), 1)
+		rle.Append(t.piece(i).availability(), 1)
 	}
 	rle.Flush()
 	return
@@ -949,12 +1060,12 @@ func (t *Torrent) writeStatus(w io.Writer) {
 			func(l, r torrentTrackerAnnouncer) int {
 				lu := l.URL()
 				ru := r.URL()
-				var luns, runs url.URL = *lu, *ru
+				var luns, runs = *lu, *ru
 				luns.Scheme = ""
 				runs.Scheme = ""
 				var ml multiless.Computation
-				ml = multiless.EagerOrdered(ml, luns.String(), runs.String())
-				ml = multiless.EagerOrdered(ml, lu.String(), ru.String())
+				ml = ml.Compare(luns.String(), runs.String())
+				ml = ml.Compare(lu.String(), ru.String())
 				return ml.OrderingInt()
 			},
 		)
@@ -985,7 +1096,7 @@ func (t *Torrent) writeStatus(w io.Writer) {
 		lpp := g.ResultFromTuple(l.peerPriority()).ToOption()
 		rpp := g.ResultFromTuple(r.peerPriority()).ToOption()
 		ml = ml.Bool(lpp.Ok, rpp.Ok)
-		ml = ml.Uint32(rpp.Value, lpp.Value)
+		ml = ml.Compare(rpp.Value, lpp.Value)
 		return ml.OrderingInt()
 	})
 
@@ -1014,6 +1125,19 @@ func (t *Torrent) writePeerStatuses(w io.Writer, peers iter.Seq[*Peer]) {
 
 func (t *Torrent) haveInfo() bool {
 	return t.info != nil
+}
+
+// isPrivate reports whether the torrent's metainfo carries BEP 27's
+// `private=1` flag. Private torrents must not be announced via DHT, must
+// not participate in PEX, and must not be discovered or announced via
+// Local Peer Discovery (BEP 14). Returns false when info has not yet been
+// loaded (e.g. magnet that hasn't fetched metadata yet) — callers that need
+// to be conservative should also check haveInfo().
+func (t *Torrent) isPrivate() bool {
+	if t.info == nil {
+		return false
+	}
+	return t.info.Private != nil && *t.info.Private
 }
 
 // Returns a run-time generated MetaInfo that includes the info bytes and
@@ -1062,7 +1186,7 @@ func iterFlipped(b *roaring.Bitmap, end uint64, cb func(uint32) bool) {
 }
 
 func (t *Torrent) bytesLeft() (left int64) {
-	iterFlipped(&t._completedPieces, uint64(t.numPieces()), func(x uint32) bool {
+	iterFlipped(&t._completedPieces.Bitmap, uint64(t.numPieces()), func(x uint32) bool {
 		p := t.piece(pieceIndex(x))
 		left += int64(p.length() - p.numDirtyBytes())
 		return true
@@ -1086,7 +1210,7 @@ func (t *Torrent) piecePartiallyDownloaded(piece pieceIndex) bool {
 	if t.pieceAllDirty(piece) {
 		return false
 	}
-	return t.pieces[piece].hasDirtyChunks()
+	return t.piece(piece).hasDirtyChunks()
 }
 
 func (t *Torrent) usualPieceSize() int {
@@ -1094,7 +1218,7 @@ func (t *Torrent) usualPieceSize() int {
 }
 
 func (t *Torrent) numPieces() pieceIndex {
-	return t.info.NumPieces()
+	return t._numPieces
 }
 
 func (t *Torrent) numPiecesCompleted() (num pieceIndex) {
@@ -1146,12 +1270,11 @@ func (t *Torrent) close(wg *sync.WaitGroup) {
 			panicif.NotZero(len(t.cl.activeWebseedRequests))
 		}
 	}
-	return
 }
 
 func (t *Torrent) assertAllPiecesRelativeAvailabilityZero() {
 	for i := range t.pieces {
-		p := t.piece(i)
+		p := &t.pieces[i]
 		if p.relativeAvailability != 0 {
 			panic(fmt.Sprintf("piece %v has relative availability %v", i, p.relativeAvailability))
 		}
@@ -1169,22 +1292,40 @@ func (t *Torrent) requestIndexEnd(r RequestIndex) int64 {
 }
 
 func (t *Torrent) requestOffset(r Request) int64 {
-	return torrentRequestOffset(t.length(), int64(t.usualPieceSize()), r)
+	return torrentRequestOffset(t.pieceAlignedEnd(), int64(t.usualPieceSize()), r)
+}
+
+// The torrent offset one past the last piece's data. v2 files are piece aligned, so this can lie
+// past the torrent's length.
+func (t *Torrent) pieceAlignedEnd() int64 {
+	if t.numPieces() == 0 {
+		return 0
+	}
+	last := t.numPieces() - 1
+	return int64(last)*int64(t.usualPieceSize()) + int64(t.pieceLength(last))
 }
 
 // Return the request that would include the given offset into the torrent data. Returns !ok if
 // there is no such request.
 func (t *Torrent) offsetRequest(off int64) (req Request, ok bool) {
-	return torrentOffsetRequest(t.length(), t.info.PieceLength, int64(t.chunkSize), off)
-}
-
-func (t *Torrent) getRequestIndexContainingOffset(off int64) RequestIndex {
-	req, ok := t.offsetRequest(off)
-	panicif.False(ok)
-	return t.requestIndexFromRequest(req)
+	req, ok = torrentOffsetRequest(t.pieceAlignedEnd(), t.info.PieceLength, int64(t.chunkSize), off)
+	if !ok {
+		return
+	}
+	// v2 pieces at the end of a file can be short, and the offsets up to the next piece hold no
+	// data.
+	pieceLength := t.pieceLength(pieceIndex(req.Index))
+	if req.Begin >= pieceLength {
+		return Request{}, false
+	}
+	req.Length = min(req.Length, pieceLength-req.Begin)
+	return
 }
 
 func (t *Torrent) writeChunk(piece int, begin int64, data []byte) (err error) {
+	if t.storage == nil {
+		return errStorageNotOpen
+	}
 	n, err := t.piece(piece).Storage().WriteAt(data, begin)
 	if err == nil && n != len(data) {
 		err = io.ErrShortWrite
@@ -1194,7 +1335,7 @@ func (t *Torrent) writeChunk(piece int, begin int64, data []byte) (err error) {
 
 func (t *Torrent) bitfield() (bf []bool) {
 	bf = make([]bool, t.numPieces())
-	t._completedPieces.Iterate(func(piece uint32) (again bool) {
+	t._completedPieces.Iterate(func(piece pieceIndex) (again bool) {
 		bf[piece] = true
 		return true
 	})
@@ -1238,10 +1379,12 @@ func (t *Torrent) pieceLength(piece pieceIndex) pp.Integer {
 }
 
 func (t *Torrent) getBlockCheckingWriterForPiece(piece pieceIndex) blockCheckingWriter {
+	bufPtr := t.chunkPool.Get()
 	return blockCheckingWriter{
-		cache:        &t.smartBanCache,
-		requestIndex: t.pieceRequestIndexBegin(piece),
-		chunkBuffer:  t.getChunkBuffer(),
+		cache:          &t.smartBanCache,
+		requestIndex:   t.pieceRequestIndexBegin(piece),
+		chunkBuffer:    (*bufPtr)[:t.chunkSize.Int()],
+		chunkBufferPtr: bufPtr,
 	}
 }
 
@@ -1265,7 +1408,8 @@ func (t *Torrent) hashPiece(piece pieceIndex) (
 	p.waitNoPendingWrites()
 	storagePiece := p.Storage()
 
-	if p.hash != nil {
+	v1Hash := p.v1Hash()
+	if v1Hash.Ok {
 		// Does the backend want to do its own hashing?
 		if i, ok := storagePiece.PieceImpl.(storage.SelfHashing); ok {
 			var sum metainfo.Hash
@@ -1274,50 +1418,43 @@ func (t *Torrent) hashPiece(piece pieceIndex) (
 			if err == nil {
 				t.countBytesHashed(int64(p.length()))
 			}
-			correct = sum == *p.hash
+			correct = sum == v1Hash.Value
 			// Can't do smart banning without reading the piece. The smartBanCache is still cleared
 			// in finishHash regardless.
 			return
 		}
-		h := pieceHash.New()
-		differingPeers, err = t.hashPieceWithSpecificHash(piece, h)
+		hw := hashWriter{hashCache: sha1HashCache}
+		differingPeers, err = t.hashPieceWithSpecificHash(piece, &hw)
 		// For a hybrid torrent, we work with the v2 files, but if we use a v1 hash, we can assume
 		// that the pieces are padded with zeroes.
 		if t.info.FilesArePieceAligned() {
 			paddingLen := p.Info().V1Length() - p.Info().Length()
-			written, err := io.CopyN(h, zeroReader, paddingLen)
-			if written != paddingLen {
-				panic(fmt.Sprintf(
-					"piece %v: wrote %v bytes of padding, expected %v, error: %v",
-					piece,
-					written,
-					paddingLen,
-					err,
-				))
-			}
-			t.countBytesHashed(written)
+			_, padErr := hw.WriteZeroes(paddingLen)
+			panicif.Err(padErr)
+			t.countBytesHashed(paddingLen)
 		}
 		var sum [20]byte
-		sumExactly(sum[:], h.Sum)
-		correct = sum == *p.hash
-	} else if p.hashV2.Ok {
-		h := merkle.NewHash()
-		differingPeers, err = t.hashPieceWithSpecificHash(piece, h)
+		sumExactly(sum[:], hw.materialize().Sum)
+		correct = sum == v1Hash.Value
+	} else if hashV2 := p.state().hashV2; hashV2 != nil {
+		hw := hashWriter{hashCache: v2HashCache}
+		differingPeers, err = t.hashPieceWithSpecificHash(piece, &hw)
 		var sum [32]byte
 		// What about the final piece in a torrent? From BEP 52: "The layer is chosen so that one
 		// hash covers piece length bytes". Note that if a piece doesn't have a hash in piece layers
 		// it's because it's not larger than the piece length.
+		mh := hw.materialize().(*merkle.Hash)
 		sumExactly(sum[:], func(b []byte) []byte {
-			return h.SumMinLength(b, int(t.info.PieceLength))
+			return mh.SumMinLength(b, int(t.info.PieceLength))
 		})
-		correct = sum == p.hashV2.Value
+		correct = sum == *hashV2
 	} else {
 		expected := p.mustGetOnlyFile().piecesRoot.Unwrap()
-		h := merkle.NewHash()
-		differingPeers, err = t.hashPieceWithSpecificHash(piece, h)
+		hw := &hashWriter{hashCache: v2HashCache}
+		differingPeers, err = t.hashPieceWithSpecificHash(piece, hw)
 		var sum [32]byte
 		// This is *not* padded to piece length.
-		sumExactly(sum[:], h.Sum)
+		sumExactly(sum[:], hw.materialize().Sum)
 		correct = sum == expected
 	}
 	return
@@ -1330,16 +1467,16 @@ func sumExactly(dst []byte, sum func(b []byte) []byte) {
 	}
 }
 
-func (t *Torrent) hashPieceWithSpecificHash(piece pieceIndex, h hash.Hash) (
+func (t *Torrent) hashPieceWithSpecificHash(piece pieceIndex, hw *hashWriter) (
 	// These are peers that sent us blocks that differ from what we hash here.
 	differingPeers map[bannableAddr]struct{},
 	err error,
 ) {
-	var w io.Writer = h
+	var w io.Writer = hw
 	if t.hasSmartbanDataForPiece(piece) {
 		smartBanWriter := t.getBlockCheckingWriterForPiece(piece)
 		defer func() {
-			t.putChunkBuffer(smartBanWriter.chunkBuffer)
+			t.chunkPool.Put(smartBanWriter.chunkBufferPtr)
 			smartBanWriter.chunkBuffer = nil
 		}()
 		defer func() {
@@ -1353,12 +1490,14 @@ func (t *Torrent) hashPieceWithSpecificHash(piece pieceIndex, h hash.Hash) (
 			smartBanWriter.Flush()
 			differingPeers = smartBanWriter.badPeers
 		}()
-		w = io.MultiWriter(h, &smartBanWriter)
+		w = io.MultiWriter(hw, &smartBanWriter)
 	}
 	p := t.piece(piece)
 	storagePiece := p.Storage()
 	var written int64
 	written, err = storagePiece.WriteTo(w)
+	maxWritten := p.Info().Length()
+	panicif.GreaterThan(written, maxWritten)
 	t.countBytesHashed(written)
 	return
 }
@@ -1371,7 +1510,7 @@ func (t *Torrent) haveAllPieces() bool {
 	if !t.haveInfo() {
 		return false
 	}
-	return t._completedPieces.GetCardinality() == bitmap.BitRange(t.numPieces())
+	return t._completedPieces.GetCardinality() == uint64(t.numPieces())
 }
 
 func (t *Torrent) havePiece(index pieceIndex) bool {
@@ -1389,7 +1528,7 @@ func (t *Torrent) maybeDropMutuallyCompletePeer(
 	if !t.haveAllPieces() {
 		return
 	}
-	if all, known := p.peerHasAllPieces(); !(known && all) {
+	if all, known := p.peerHasAllPieces(); !known || !all {
 		return
 	}
 	if p.useful() {
@@ -1419,7 +1558,7 @@ func chunkIndexFromChunkSpec(cs ChunkSpec, chunkSize pp.Integer) chunkIndexType 
 }
 
 func (t *Torrent) wantPieceIndex(index pieceIndex) bool {
-	return !t._pendingPieces.IsEmpty() && t._pendingPieces.Contains(uint32(index))
+	return !t._pendingPieces.IsEmpty() && t._pendingPieces.Contains(index)
 }
 
 // A pool of []*PeerConn, to reduce allocations in functions that need to index or sort Torrent
@@ -1431,7 +1570,7 @@ func getPeerConnSlice(cap int) []*PeerConn {
 	if getInterface == nil {
 		return make([]*PeerConn, 0, cap)
 	} else {
-		return getInterface.([]*PeerConn)[:0]
+		return (*getInterface.(*[]*PeerConn))[:0]
 	}
 }
 
@@ -1439,16 +1578,24 @@ func getPeerConnSlice(cap int) []*PeerConn {
 // this is a frequent occurrence.
 func (t *Torrent) withUnclosedConns(f func([]*PeerConn)) {
 	sl := t.appendUnclosedConns(getPeerConnSlice(len(t.conns)))
+	defer putPeerConnSlice(sl)
 	f(sl)
-	peerConnSlices.Put(sl)
+}
+
+func putPeerConnSlice(sl []*PeerConn) {
+	// Don't let the pooled backing array keep conns alive until the pool drains. The full capacity
+	// is cleared, not just the length, because a longer earlier use can have left conns beyond the
+	// current length.
+	clear(sl[:cap(sl)])
+	peerConnSlices.Put(&sl)
 }
 
 func (t *Torrent) worstBadConnFromSlice(opts worseConnLensOpts, sl []*PeerConn) *PeerConn {
-	wcs := worseConnSlice{conns: sl}
-	wcs.initKeys(opts)
-	heap.Init(&wcs)
+	wcs := getWorseConnSlice(sl, opts)
+	defer wcs.release()
+	heap.Init(wcs)
 	for wcs.Len() != 0 {
-		c := heap.Pop(&wcs).(*PeerConn)
+		c := heap.Pop(wcs).(*PeerConn)
 		if opts.incomingIsBad && !c.outgoing {
 			return c
 		}
@@ -1487,24 +1634,26 @@ type PieceStateChange struct {
 }
 
 func (t *Torrent) deferPublishPieceStateChange(piece pieceIndex) {
+	if t.pieceStateChanges.NumSubs() == 0 {
+		return
+	}
 	p := t.piece(piece)
-	t.cl.unlockHandlers.changedPieceStates[p] = struct{}{}
+	if _, stale := p.stalePublicPieceState(); stale {
+		m := &t.cl.unlockHandlers.changedPieceStates
+		g.MakeMapIfNil(m)
+		(*m)[p] = struct{}{}
+	}
 }
 
 func (t *Torrent) pieceNumPendingChunks(piece pieceIndex) pp.Integer {
 	if t.pieceComplete(piece) {
 		return 0
 	}
-	return pp.Integer(t.pieceNumChunks(piece) - t.pieces[piece].numDirtyChunks())
+	return pp.Integer(t.pieceNumChunks(piece) - t.piece(piece).numDirtyChunks())
 }
 
 func (t *Torrent) pieceAllDirty(piece pieceIndex) bool {
-	return t.pieces[piece].allChunksDirty()
-}
-
-func (t *Torrent) readersChanged() {
-	t.updateReaderPieces()
-	t.updateAllPiecePriorities("Torrent.readersChanged")
+	return t.piece(piece).allChunksDirty()
 }
 
 func (t *Torrent) updateReaderPieces() {
@@ -1538,7 +1687,7 @@ func (t *Torrent) maybeNewConns() {
 }
 
 func (t *Torrent) updatePeerRequestsForPiece(piece pieceIndex, reason updateRequestReason) {
-	if !t._pendingPieces.Contains(uint32(piece)) {
+	if !t._pendingPieces.Contains(piece) {
 		// Non-pending pieces are usually cancelled more synchronously.
 		return
 	}
@@ -1557,6 +1706,11 @@ func (t *Torrent) updatePeerRequestsForPiece(piece pieceIndex, reason updateRequ
 			c.onNeedUpdateRequests(reason)
 		}()
 	}
+	for _, ws := range t.webSeeds {
+		if ws.peer.peerHasPiece(piece) {
+			ws.peer.onNeedUpdateRequests(reason)
+		}
+	}
 }
 
 // Stuff to do when pending pieces changes. We avoid running this in some benchmarks.
@@ -1572,9 +1726,9 @@ func (t *Torrent) updatePendingPieces(piece pieceIndex) bool {
 	p := t.piece(piece)
 	newPrio := p.effectivePriority()
 	if newPrio == PiecePriorityNone && p.haveHash() {
-		return t._pendingPieces.CheckedRemove(uint32(piece))
+		return t._pendingPieces.CheckedRemove(piece)
 	} else {
-		return t._pendingPieces.CheckedAdd(uint32(piece))
+		return t._pendingPieces.CheckedAdd(piece)
 	}
 }
 
@@ -1658,8 +1812,8 @@ func (t *Torrent) byteRegionPieces(off, size int64) (begin, end pieceIndex) {
 	}
 	begin = pieceIndex(off / t.info.PieceLength)
 	end = pieceIndex((off + size + t.info.PieceLength - 1) / t.info.PieceLength)
-	if end > t.info.NumPieces() {
-		end = t.info.NumPieces()
+	if end > t.numPieces() {
+		end = t.numPieces()
 	}
 	return
 }
@@ -1796,18 +1950,18 @@ func (t *Torrent) setCachedPieceCompletion(piece int, uncached g.Option[bool]) b
 	cached := p.completion()
 	cachedOpt := g.OptionFromTuple(cached.Complete, cached.Ok)
 	changed := cachedOpt != uncached
-	if !p.storageCompletionHasBeenOk && uncached.Ok && !uncached.Value {
+	s := p.state()
+	if !s.storageCompletionHasBeenOk && uncached.Ok && !uncached.Value {
 		t.sawInitiallyIncompleteData = true
 		// TODO: Possibly update other types of trackers too?
 		t.deferUpdateRegularTrackerAnnouncing()
 	}
-	p.storageCompletionOk = uncached.Ok
-	if !p.storageCompletionHasBeenOk {
-		p.storageCompletionHasBeenOk = p.storageCompletionOk
+	s.storageCompletionOk = uncached.Ok
+	if !s.storageCompletionHasBeenOk {
+		s.storageCompletionHasBeenOk = s.storageCompletionOk
 	}
-	x := uint32(piece)
 	if uncached.Ok && uncached.Value {
-		if t._completedPieces.CheckedAdd(x) {
+		if t._completedPieces.CheckedAdd(piece) {
 			// This is missing conditions... do we care?
 			if t.haveAllPieces() {
 				// We may be able to send Completed event.
@@ -1815,7 +1969,7 @@ func (t *Torrent) setCachedPieceCompletion(piece int, uncached g.Option[bool]) b
 			}
 		}
 	} else {
-		t._completedPieces.Remove(x)
+		t._completedPieces.Remove(piece)
 	}
 	return changed
 
@@ -1833,7 +1987,7 @@ func (t *Torrent) afterSetPieceCompletion(piece pieceIndex, changed bool) {
 	complete := cmpl.Ok && cmpl.Complete
 	p.t.updatePieceRequestOrderPiece(piece)
 	t.deferUpdateComplete()
-	if complete && len(p.dirtiers) != 0 {
+	if complete && len(p.state().dirtiers) != 0 {
 		t.logger.Printf("marked piece %v complete but still has dirtiers", piece)
 	}
 	if changed {
@@ -1864,7 +2018,7 @@ func (t *Torrent) maybeCompleteMetadata() error {
 		// Don't have enough metadata pieces.
 		return nil
 	}
-	err := t.setInfoBytesLocked(t.metadataBytes)
+	err := t.setInfoBytesLocked(t.metadataBytes, nil)
 	if err != nil {
 		t.invalidateMetadata()
 		return fmt.Errorf("error setting info bytes: %w", err)
@@ -1875,11 +2029,11 @@ func (t *Torrent) maybeCompleteMetadata() error {
 	return nil
 }
 
-func (t *Torrent) readerPiecePriorities() (now, readahead bitmap.Bitmap) {
+func (t *Torrent) readerPiecePriorities() (now, readahead typedRoaring.Bitmap[pieceIndex]) {
 	t.forReaderOffsetPieces(func(begin, end pieceIndex) bool {
 		if end > begin {
-			now.Add(bitmap.BitIndex(begin))
-			readahead.AddRange(bitmap.BitRange(begin)+1, bitmap.BitRange(end))
+			now.Add(begin)
+			readahead.AddRange(uint64(begin)+1, uint64(end))
 		}
 		return true
 	})
@@ -1901,7 +2055,7 @@ func appendMissingStrings(old, new []string) (ret []string) {
 	ret = old
 new:
 	for _, n := range new {
-		for _, o := range old {
+		for _, o := range ret {
 			if o == n {
 				continue new
 			}
@@ -1935,44 +2089,57 @@ func (t *Torrent) addTrackers(announceList [][]string) {
 }
 
 // modifyTrackers replaces the torrent's trackers with announceList. Trackers that are kept carry on
-// as they were; removed ones are stopped (regular trackers are sent a stopped event, then left
-// alone); new ones are started.
+// as they were; removed ones are stopped (regular trackers are sent a stopped event, then
+// forgotten); new ones are started.
 func (t *Torrent) modifyTrackers(announceList [][]string) {
 	wanted := make(map[torrentTrackerAnnouncerKey]bool)
 	for _, tier := range announceList {
-		for _, u := range tier {
-			for _, key := range t.trackerAnnouncerKeys(u) {
+		for _, trackerURL := range tier {
+			for _, key := range t.trackerAnnouncerKeys(trackerURL) {
 				wanted[key] = true
 			}
 		}
 	}
+	d := &t.cl.regularTrackerAnnounceDispatcher
 	var workers errgroup.Group
 	for key, v := range t.trackerAnnouncers {
 		if wanted[key] {
+			continue
+		}
+		delete(t.trackerAnnouncers, key)
+		if isWebsocketTrackerAnnouncer(v) {
+			v.Stop()
 			continue
 		}
 		workers.Go(func() error {
 			v.Stop()
 			return nil
 		})
-		delete(t.trackerAnnouncers, key)
-		if _, ok := t.regularTrackerAnnounceState[key]; ok {
+		if state, ok := t.regularTrackerAnnounceState[key]; ok {
+			state.trackerRemoved = true
 			delete(t.regularTrackerAnnounceState, key)
-			// The dispatcher now sees the torrent no longer uses this tracker, and sends it
-			// stopped.
-			t.cl.regularTrackerAnnounceDispatcher.syncAnnounceState(key)
+			// The dispatcher now sees that the torrent no longer uses this tracker, and sends it
+			// stopped (nextAnnounceEvent). An announce under way syncs the key itself when it
+			// finishes; syncing now could forget the key's state while that announce still needs
+			// it.
+			if cur, ok := d.announceData.Get(key); !ok || !cur.active {
+				d.syncAnnounceState(key)
+			}
 		}
 	}
 	workers.Wait()
-	t.cl.regularTrackerAnnounceDispatcher.updateTimer()
+	d.updateTimer()
 	t.announceList = nil
 	t.addTrackers(announceList)
 }
 
 // trackerAnnouncerKeys are the announcer keys startScrapingTracker makes for a tracker URL.
 func (t *Torrent) trackerAnnouncerKeys(_url string) (keys []torrentTrackerAnnouncerKey) {
+	if _url == "" {
+		return nil
+	}
 	u, err := url.Parse(_url)
-	if err != nil || _url == "" {
+	if err != nil {
 		return nil
 	}
 	if u.Scheme == "udp" {
@@ -1982,7 +2149,7 @@ func (t *Torrent) trackerAnnouncerKeys(_url string) (keys []torrentTrackerAnnoun
 		return append(keys, t.trackerAnnouncerKeys(u.String())...)
 	}
 	for ih := range t.iterShortInfohashes() {
-		keys = append(keys, torrentTrackerAnnouncerKey{ShortInfohash: ih, url: trackerAnnouncerKey(_url)})
+		keys = append(keys, torrentTrackerAnnouncerKey{ShortInfohash: ih, url: trackerAnnouncerKey(u.String())})
 	}
 	return keys
 }
@@ -2002,7 +2169,7 @@ func (t *Torrent) SetInfoBytes(b []byte) (err error) {
 	if err != nil {
 		return
 	}
-	return t.setInfoBytesLocked(b)
+	return t.setInfoBytesLocked(b, nil)
 }
 
 // Returns true if connection is removed from torrent.Conns.
@@ -2014,6 +2181,10 @@ func (t *Torrent) deletePeerConn(c *PeerConn) (ret bool) {
 	}
 	_, ret = t.conns[c]
 	delete(t.conns, c)
+	if ret && c.peerMetadataSize != 0 {
+		// The conn no longer counts towards the metadata size.
+		t.updateMetadataSize()
+	}
 	// Avoid adding a drop event more than once. Probably we should track whether we've generated
 	// the drop event against the PexConnState instead.
 	if ret {
@@ -2101,12 +2272,7 @@ func (t *Torrent) updateWantPeersEvent() {
 // Regular tracker announcing is dispatched as a single "actor". Probably needs to incorporate all
 // tracker types at some point.
 func (t *Torrent) deferUpdateRegularTrackerAnnouncing() {
-	t.cl.unlockHandlers.deferUpdateTorrentRegularTrackerAnnouncing(t)
-}
-
-func (t *Torrent) updateRegularTrackerAnnouncing() {
-	// Note this uses the map that only contains regular tracker URLs.
-	t.cl.regularTrackerAnnounceDispatcher.updateTorrentInput(t)
+	t.cl.regularTrackerAnnounceDispatcher.pendTorrentInputUpdate(t)
 }
 
 // Returns whether the client should make effort to seed the torrent.
@@ -2130,53 +2296,6 @@ func (t *Torrent) seeding() bool {
 	return true
 }
 
-func (t *Torrent) onWebRtcConn(
-	c webtorrent.DataChannelConn,
-	dcc webtorrent.DataChannelContext,
-) {
-	defer c.Close()
-	netConn := webrtcNetConn{
-		ReadWriteCloser:    c,
-		DataChannelContext: dcc,
-	}
-	peerRemoteAddr := netConn.RemoteAddr()
-	//t.logger.Levelf(log.Critical, "onWebRtcConn remote addr: %v", peerRemoteAddr)
-	if t.cl.badPeerAddr(peerRemoteAddr) {
-		return
-	}
-	localAddrIpPort := missinggo.IpPortFromNetAddr(netConn.LocalAddr())
-
-	pc, err := t.cl.initiateProtocolHandshakes(
-		context.Background(),
-		netConn,
-		t,
-		false,
-		newConnectionOpts{
-			outgoing:        dcc.LocalOffered,
-			remoteAddr:      peerRemoteAddr,
-			localPublicAddr: localAddrIpPort,
-			network:         webrtcNetwork,
-			connString:      fmt.Sprintf("webrtc offer_id %x: %v", dcc.OfferId, regularNetConnPeerConnConnString(netConn)),
-		},
-	)
-	if err != nil {
-		t.logger.WithDefaultLevel(log.Error).Printf("error in handshaking webrtc connection: %v", err)
-		return
-	}
-	if dcc.LocalOffered {
-		pc.Discovery = PeerSourceTracker
-	} else {
-		pc.Discovery = PeerSourceIncoming
-	}
-	pc.conn.SetWriteDeadline(time.Time{})
-	t.cl.lock()
-	defer t.cl.unlock()
-	err = t.runHandshookConn(pc)
-	if err != nil {
-		t.logger.WithDefaultLevel(log.Debug).Printf("error running handshook webrtc conn: %v", err)
-	}
-}
-
 func (t *Torrent) logRunHandshookConn(pc *PeerConn, logAll bool, level log.Level) {
 	err := t.runHandshookConn(pc)
 	if err != nil || logAll {
@@ -2186,25 +2305,6 @@ func (t *Torrent) logRunHandshookConn(pc *PeerConn, logAll bool, level log.Level
 
 func (t *Torrent) runHandshookConnLoggingErr(pc *PeerConn) {
 	t.logRunHandshookConn(pc, false, log.Debug)
-}
-
-func (t *Torrent) startWebsocketAnnouncer(u url.URL, shortInfohash [20]byte) torrentTrackerAnnouncer {
-	wtc, release := t.cl.websocketTrackers.Get(u.String(), shortInfohash)
-	// This needs to run before the Torrent is dropped from the Client, to prevent a new
-	// webtorrent.TrackerClient for the same info hash before the old one is cleaned up.
-	t.onClose = append(t.onClose, release)
-	wst := websocketTrackerStatus{u, wtc}
-	go func() {
-		err := wtc.Announce(tracker.Started, shortInfohash)
-		if err != nil {
-			level := log.Warning
-			if t.closed.IsSet() {
-				level = log.Debug
-			}
-			t.logger.Levelf(level, "error doing initial announce to %q: %v", u.String(), err)
-		}
-	}()
-	return wst
 }
 
 func (t *Torrent) startScrapingTracker(_url string) {
@@ -2226,7 +2326,9 @@ func (t *Torrent) startScrapingTracker(_url string) {
 		t.startScrapingTracker(u.String())
 		return
 	}
-	announcerKey := trackerAnnouncerKey(_url)
+	// Key on the normalized form so it always matches u.String(), for example when the scheme
+	// has upper case letters.
+	announcerKey := trackerAnnouncerKey(u.String())
 	for ih := range t.iterShortInfohashes() {
 		t.startScrapingTrackerWithInfohash(u, announcerKey, ih)
 	}
@@ -2256,7 +2358,10 @@ func (t *Torrent) startScrapingTrackerWithInfohash(u *url.URL, urlStr trackerAnn
 				return nil
 			}
 		}
-		t.cl.startTrackerAnnouncer(u, urlStr)
+		if err := t.cl.startTrackerAnnouncer(u, urlStr); err != nil {
+			t.slogger().Warn("error starting tracker announcer", "url", urlStr, "err", err)
+			return nil
+		}
 		t.initRegularTrackerAnnounceState(announcerKey)
 		return torrentRegularTrackerAnnouncer{
 			u: u,
@@ -2277,7 +2382,9 @@ func (t *Torrent) startScrapingTrackerWithInfohash(u *url.URL, urlStr trackerAnn
 // We need a key in regularTrackerAnnounceState to ensure we propagate next announce state values.
 func (t *Torrent) initRegularTrackerAnnounceState(key torrentTrackerAnnouncerKey) {
 	g.MakeMapIfNil(&t.regularTrackerAnnounceState)
-	t.cl.regularTrackerAnnounceDispatcher.addKey(key)
+	if !t.cl.regularTrackerAnnounceDispatcher.addKey(key) {
+		return
+	}
 	t.regularTrackerAnnounceState[key] = t.cl.regularTrackerAnnounceDispatcher.announceStates[key]
 	t.deferUpdateRegularTrackerAnnouncing()
 }
@@ -2433,6 +2540,11 @@ func (t *Torrent) dhtAnnouncer(s DhtServer) {
 		for {
 			if t.closed.IsSet() {
 				return
+			}
+			// BEP 27: private torrents must not be announced via DHT. We re-check
+			// every loop because info may be loaded later (e.g. via magnet).
+			if t.isPrivate() {
+				goto wait
 			}
 			// We're also announcing ourselves as a listener, so we don't just want peer addresses.
 			// TODO: We can include the announce_peer step depending on whether we can receive
@@ -2640,15 +2752,15 @@ func (t *Torrent) SetMaxEstablishedConns(max int) (oldMax int) {
 	defer t.cl.unlock()
 	oldMax = t.maxEstablishedConns
 	t.maxEstablishedConns = max
-	wcs := worseConnSlice{
-		conns: t.appendConns(nil, func(*PeerConn) bool {
-			return true
-		}),
-	}
-	wcs.initKeys(worseConnLensOpts{})
-	heap.Init(&wcs)
+	conns := t.appendConns(getPeerConnSlice(len(t.conns)), func(*PeerConn) bool {
+		return true
+	})
+	defer putPeerConnSlice(conns)
+	wcs := getWorseConnSlice(conns, worseConnLensOpts{})
+	defer wcs.release()
+	heap.Init(wcs)
 	for len(t.conns) > t.maxEstablishedConns && wcs.Len() > 0 {
-		t.dropConnection(heap.Pop(&wcs).(*PeerConn))
+		t.dropConnection(heap.Pop(wcs).(*PeerConn))
 	}
 	t.openNewConns()
 	return oldMax
@@ -2656,38 +2768,49 @@ func (t *Torrent) SetMaxEstablishedConns(max int) (oldMax int) {
 
 func (t *Torrent) pieceHashed(piece pieceIndex, passed bool, hashIoErr error) {
 	p := t.piece(piece)
-	p.numVerifies++
-	p.numVerifiesCond.Broadcast()
-	t.cl.event.Broadcast()
+	s := p.state()
+	firstHash := s.numVerifies == 0
+	// The verify is only counted once marking has finished, so anything waiting on numVerifies
+	// (such as VerifyData) observes the completion recorded in storage. While marking is set,
+	// nextNovelHashCount accounts for the in-flight verify. The client lock is held whenever this
+	// runs, including on every return path.
+	defer func() {
+		s.numVerifies++
+		s.numVerifiesCond.Broadcast()
+		t.cl.event.Broadcast()
+	}()
 	if t.closed.IsSet() {
 		return
 	}
 
 	// Don't score the first time a piece is hashed, it could be an initial check.
-	if t.initialPieceCheckDisabled || p.numVerifies != 1 {
+	if t.initialPieceCheckDisabled || !firstHash {
 		if passed {
 			pieceHashedCorrect.Add(1)
 		} else {
 			log.Fmsg(
-				"piece %d failed hash: %d connections contributed", piece, len(p.dirtiers),
+				"piece %d failed hash: %d connections contributed", piece, len(s.dirtiers),
 			).AddValues(t, p).LogLevel(log.Info, t.logger)
 			pieceHashedNotCorrect.Add(1)
 		}
 	}
 
-	p.marking = true
+	s.check = pieceCheckMarking
 	t.deferPublishPieceStateChange(piece)
 	defer func() {
-		p.marking = false
+		s.check = pieceCheckIdle
 		t.deferPublishPieceStateChange(piece)
 	}()
 
 	if passed {
 		t.incrementPiecesDirtiedStats(p, (*ConnStats).incrementPiecesDirtiedGood)
 		t.clearPieceTouchers(piece)
+		// Piece.Storage reads piece state (notably the v2 hash, which Piece.setV2Hash can write
+		// while we don't hold the Client lock), so obtain it before unlocking.
+		storagePiece := p.Storage()
 		t.cl.unlock()
-		p.race++
-		err := p.Storage().MarkComplete()
+		s.race++
+		err := storagePiece.MarkComplete()
 		if err != nil {
 			t.slogger().Error("error marking piece complete", "piece", piece, "err", err)
 		}
@@ -2699,13 +2822,13 @@ func (t *Torrent) pieceHashed(piece pieceIndex, passed bool, hashIoErr error) {
 		t.pendAllChunkSpecs(piece)
 		t.setPieceCompletion(piece, g.Some(true))
 	} else {
-		if len(p.dirtiers) != 0 && p.allChunksDirty() && hashIoErr == nil {
+		if len(s.dirtiers) != 0 && p.allChunksDirty() && hashIoErr == nil {
 			// Peers contributed to all the data for this piece hash failure, and the failure was
 			// not due to errors in the storage (such as data being dropped in a cache).
 			t.incrementPiecesDirtiedStats(p, (*ConnStats).incrementPiecesDirtiedBad)
 
-			bannableTouchers := make([]*Peer, 0, len(p.dirtiers))
-			for c := range p.dirtiers {
+			bannableTouchers := make([]*Peer, 0, len(s.dirtiers))
+			for c := range s.dirtiers {
 				if !c.trusted {
 					bannableTouchers = append(bannableTouchers, c)
 				}
@@ -2746,9 +2869,10 @@ func (t *Torrent) pieceHashed(piece pieceIndex, passed bool, hashIoErr error) {
 		}
 
 		// This pattern is copied from MarkComplete above. Note the pattern.
+		storagePiece := p.Storage()
 		t.cl.unlock()
-		p.race++
-		err := p.Storage().MarkNotComplete()
+		s.race++
+		err := storagePiece.MarkNotComplete()
 		if err != nil {
 			t.slogger().Error("error marking piece not complete", "piece", piece, "err", err)
 		}
@@ -2760,7 +2884,7 @@ func (t *Torrent) pieceHashed(piece pieceIndex, passed bool, hashIoErr error) {
 		// Set it directly without querying storage again. It makes no difference if the lock is
 		// held since it can be clobbered right after again anyway. This comes after inCompletePiece
 		// because that's how it was before.
-		t.setPieceCompletion(p.index, g.Some(false))
+		t.setPieceCompletion(p.Index(), g.Some(false))
 	}
 }
 
@@ -2775,7 +2899,7 @@ func (t *Torrent) cancelRequestsForPiece(piece pieceIndex) {
 func (t *Torrent) onPieceCompleted(piece pieceIndex) {
 	t.pendAllChunkSpecs(piece)
 	t.cancelRequestsForPiece(piece)
-	t.piece(piece).readerCond.Broadcast()
+	t.piece(piece).state().readerCond.Broadcast()
 	for conn := range t.conns {
 		conn.have(piece)
 		t.maybeDropMutuallyCompletePeer(conn)
@@ -2837,11 +2961,18 @@ func (t *Torrent) startSinglePieceHasher() bool {
 func (t *Torrent) pieceHasher(initial pieceIndex) {
 	t.finishHash(initial)
 	for {
+		if t.closed.IsSet() {
+			break
+		}
 		piOpt := t.getPieceToHash()
 		if !piOpt.Ok {
 			break
 		}
 		pi := piOpt.Value
+		// Checking data already in storage gives way to pieces just downloaded elsewhere.
+		if !t.piecesDownloadedForHash.Contains(pi) && t.cl.downloadedPiecesWaitForHash(t) {
+			break
+		}
 		t.startHash(pi)
 		t.cl.unlock()
 		t.finishHash(pi)
@@ -2851,9 +2982,9 @@ func (t *Torrent) pieceHasher(initial pieceIndex) {
 }
 
 func (t *Torrent) startHash(pi pieceIndex) {
-	p := t.piece(pi)
 	t.piecesQueuedForHash.Remove(pi)
-	p.hashing = true
+	t.piecesDownloadedForHash.Remove(pi)
+	t.pieces[pi].check = pieceCheckHashing
 	t.deferPublishPieceStateChange(pi)
 	t.updatePiecePriority(pi, "Torrent.startHash")
 	t.storageLock.RLock()
@@ -2862,9 +2993,16 @@ func (t *Torrent) startHash(pi pieceIndex) {
 }
 
 func (t *Torrent) getPieceToHash() (_ g.Option[pieceIndex]) {
+	for i := range t.piecesDownloadedForHash.Iterate {
+		p := &t.pieces[i]
+		if p.check != pieceCheckIdle {
+			continue
+		}
+		return g.Some(i)
+	}
 	for i := range t.piecesQueuedForHash.Iterate {
-		p := t.piece(i)
-		if p.hashing || p.marking {
+		p := &t.pieces[i]
+		if p.check != pieceCheckIdle {
 			continue
 		}
 		return g.Some(i)
@@ -2882,7 +3020,7 @@ func (t *Torrent) dropBannedPeers() {
 			return
 		}
 		netipAddr := netip.MustParseAddr(remoteIp.String())
-		if Some(netipAddr) != p.bannableAddr {
+		if g.Some(netipAddr) != p.bannableAddr {
 			t.logger.WithDefaultLevel(log.Debug).Printf(
 				"peer remote ip does not match its bannable addr [peer=%v, remote ip=%v, bannable addr=%v]",
 				p, remoteIp, p.bannableAddr)
@@ -2925,7 +3063,7 @@ func (t *Torrent) finishHash(index pieceIndex) {
 		}
 		t.smartBanCache.ForgetBlockSeq(iterRange(t.pieceRequestIndexBegin(index), t.pieceRequestIndexBegin(index+1)))
 	}
-	p.hashing = false
+	p.state().check = pieceCheckIdle
 	t.pieceHashed(index, correct, copyErr)
 	t.updatePiecePriority(index, "Torrent.finishHash")
 	t.activePieceHashes--
@@ -2935,13 +3073,17 @@ func (t *Torrent) finishHash(index pieceIndex) {
 	t.cl.activePieceHashers--
 }
 
-// Return the connections that touched a piece, and clear the entries while doing it.
+// Forget the connections that touched a piece, on both the piece and the peers.
 func (t *Torrent) clearPieceTouchers(pi pieceIndex) {
-	p := t.piece(pi)
-	for c := range p.dirtiers {
+	ps := &t.pieces[pi]
+	for c := range ps.dirtiers {
 		delete(c.peerTouchedPieces, pi)
-		delete(p.dirtiers, c)
 	}
+	// Release the map instead of just emptying it. Go maps never shrink, so an emptied map retains
+	// its header and group table (192 bytes for the 1-8 dirtier case that covers almost every
+	// piece) for the life of the Torrent. Torrents here have millions of pieces and most of them
+	// get dirtied at some point, so that dominated the heap. onDirtiedPiece remakes it on demand.
+	ps.dirtiers = nil
 }
 
 // Queue a check if one hasn't occurred before for the piece, and the completion state is unknown.
@@ -2949,18 +3091,27 @@ func (t *Torrent) queueInitialPieceCheck(i pieceIndex) {
 	if t.initialPieceCheckDisabled {
 		return
 	}
-	p := t.piece(i)
+	p := &t.pieces[i]
 	if p.numVerifies != 0 {
 		return
 	}
-	// If a hash is already occurring we've satisfied the initial piece check condition.
-	if p.hashing {
+	// If a hash is already occurring (or its result is being recorded) we've satisfied the initial
+	// piece check condition.
+	if p.check != pieceCheckIdle {
 		return
 	}
 	if p.storageCompletionOk {
 		return
 	}
 	// Should only get closed or missing hash errors here which are ok.
+	_, _ = t.queuePieceCheck(i)
+}
+
+// Queues a piece whose chunks were all just received, ahead of checks of data already in storage.
+func (t *Torrent) queueDownloadedPieceCheck(i pieceIndex) {
+	if t.piece(i).haveHash() {
+		t.piecesDownloadedForHash.Add(i)
+	}
 	_, _ = t.queuePieceCheck(i)
 }
 
@@ -3080,7 +3231,7 @@ func (t *Torrent) AddClientPeer(cl *Client) int {
 }
 
 func (t *Torrent) hashingPiece(i pieceIndex) bool {
-	return t.pieces[i].hashing
+	return t.pieces[i].check == pieceCheckHashing
 }
 
 func (t *Torrent) pieceQueuedForHash(i pieceIndex) bool {
@@ -3091,14 +3242,12 @@ func (t *Torrent) dialTimeout() time.Duration {
 	return reducedDialTimeout(t.cl.config.MinDialTimeout, t.cl.config.NominalDialTimeout, t.cl.config.HalfOpenConnsPerTorrent, t.peers.Len())
 }
 
-func (t *Torrent) piece(i int) *Piece {
-	return &t.pieces[i]
+func (t *Torrent) piece(i int) Piece {
+	return Piece{t: t, index: int32(i)}
 }
 
-func (t *Torrent) pieceForOffset(off int64) *Piece {
-	// Avoid conversion to int by doing indexing directly. Should we check the offset is allowed for
-	// that piece?
-	return &t.pieces[off/t.info.PieceLength]
+func (t *Torrent) pieceForOffset(off int64) Piece {
+	return Piece{t: t, index: int32(off / t.info.PieceLength)}
 }
 
 func (t *Torrent) onWriteChunkErr(err error) {
@@ -3117,41 +3266,11 @@ func (t *Torrent) DisallowDataDownload() {
 }
 
 func (t *Torrent) disallowDataDownloadLocked() {
-	if t.dataDownloadDisallowed.Set() {
-		t.unpendAllPiecesForDisallowedDownload()
-	}
+	t.dataDownloadDisallowed.Set()
 	t.iterPeers(func(p *Peer) {
 		// Could check if peer request state is empty/not interested?
 		p.onNeedUpdateRequests("disallow data download")
 		p.cancelAllRequests()
-	})
-}
-
-// Umbra's patch: once data download is disallowed every piece is ignored for requests, so its
-// priority falls to none, as AllowDataDownload does it the other way. Unfixed, the pending pieces
-// kept every piece while the request order took none, and the library's self-check
-// (checkPendingPiecesMatchesRequestOrder, run now and then) panicked, taking the process down.
-//
-// The pieces are updated with triggers off and the triggers run afterwards: a trigger asks
-// needData, which may run that self-check, and halfway through the update it would find pieces
-// still pending that the request order (which already sees the flag) no longer counts.
-func (t *Torrent) unpendAllPiecesForDisallowedDownload() {
-	if !t.haveInfo() {
-		return
-	}
-	was := t._pendingPieces.Clone()
-	triggers := t.disableTriggers
-	t.disableTriggers = true
-	t.updateAllPiecePriorities("data download disallowed")
-	t.disableTriggers = triggers
-	if triggers {
-		return
-	}
-	// Disallowing only ever takes pieces out of the pending ones.
-	was.AndNot(&t._pendingPieces)
-	was.Iterate(func(piece uint32) bool {
-		t.onPiecePendingTriggers(pieceIndex(piece))
-		return true
 	})
 }
 
@@ -3240,6 +3359,17 @@ func (t *Torrent) AddWebSeeds(urls []string, opts ...AddWebSeedsOpt) {
 	}
 }
 
+// RemoveWebSeeds closes the torrent's web seeds and forgets them, cancelling
+// what they have in flight. AddWebSeeds brings them back.
+func (t *Torrent) RemoveWebSeeds() {
+	t.cl.lock()
+	defer t.cl.unlock()
+	for key, ws := range t.webSeeds {
+		ws.peer.close()
+		delete(t.webSeeds, key)
+	}
+}
+
 // Returns true if the WebSeed was newly added with the provided configuration.
 func (t *Torrent) addWebSeed(url string, opts ...AddWebSeedsOpt) bool {
 	if t.cl.config.DisableWebseeds {
@@ -3247,6 +3377,10 @@ func (t *Torrent) addWebSeed(url string, opts ...AddWebSeedsOpt) bool {
 	}
 	urlKey := webseedUrlKey(unique.Make(url))
 	if _, ok := t.webSeeds[urlKey]; ok {
+		return false
+	}
+	if _, err := parseUrl(url); err != nil {
+		t.slogger().Warn("ignoring webseed with bad url", "url", url, "err", err)
 		return false
 	}
 	// I don't think Go http supports pipelining requests. However, we can have more ready to go
@@ -3303,6 +3437,11 @@ func (t *Torrent) addWebSeed(url string, opts ...AddWebSeedsOpt) bool {
 	g.MapMustAssignNew(t.webSeeds, urlKey, &ws)
 	ws.peer.onNeedUpdateRequests("Torrent.addWebSeed")
 	return true
+}
+
+// For use where a variable shadows the url package.
+func parseUrl(s string) (*url.URL, error) {
+	return url.Parse(s)
 }
 
 func (t *Torrent) deriveWebSeedHostKey(urlStr string) (ret webseedHostKeyHandle) {
@@ -3410,6 +3549,9 @@ func (t *Torrent) numActivePeers() int {
 
 // Specifically, whether we can expect data to vanish while trying to read.
 func (t *Torrent) hasStorageCap() bool {
+	if t.storage == nil {
+		return false
+	}
 	f := t.storage.Capacity
 	if f == nil {
 		return false
@@ -3436,18 +3578,6 @@ func (t *Torrent) iterUndirtiedRequestIndexesInPiece(
 	)
 }
 
-type webRtcStatsReports map[string]webrtc.StatsReport
-
-func (t *Torrent) GetWebRtcPeerConnStats() map[string]webRtcStatsReports {
-	stats := make(map[string]webRtcStatsReports)
-	trackersMap := t.cl.websocketTrackers.clients
-	for i, trackerClient := range trackersMap {
-		ts := trackerClient.RtcPeerConnStats()
-		stats[i] = ts
-	}
-	return stats
-}
-
 type requestState struct {
 	peer weak.Pointer[PeerConn]
 	when time.Time
@@ -3465,10 +3595,11 @@ func (t *Torrent) checkValidReceiveChunk(r Request) error {
 	if r.Begin >= pieceLength {
 		return fmt.Errorf("chunk begins beyond end of piece (%v >= %v)", r.Begin, pieceLength)
 	}
-	// We could check chunk lengths here, but chunk request size is not changed often, and tricky
-	// for peers to manipulate as they need to send potentially large buffers to begin with. There
-	// should be considerable checks elsewhere for this case due to the network overhead. We should
-	// catch most of the overflow manipulation stuff by checking index and begin above.
+	// The chunk must be exactly the one we would request: misaligned or oversized chunks would be
+	// written past the end of the chunk, or the piece, which the storage layer panics on.
+	if expected := t.requestIndexToRequest(t.requestIndexFromRequest(r)); r != expected {
+		return fmt.Errorf("chunk %v doesn't match expected request %v", r, expected)
+	}
 	return nil
 }
 
@@ -3496,7 +3627,7 @@ func wrapUtHolepunchMsgForPeerConn(
 	}
 	return pp.Message{
 		Type:            pp.Extended,
-		ExtendedID:      MapMustGet(recipient.PeerExtensionIDs, utHolepunch.ExtensionName),
+		ExtendedID:      g.MapMustGet(recipient.PeerExtensionIDs, utHolepunch.ExtensionName),
 		ExtendedPayload: extendedPayload,
 	}
 }
@@ -3507,6 +3638,11 @@ func sendUtHolepunchMsg(
 	addrPort netip.AddrPort,
 	errCode utHolepunch.ErrCode,
 ) {
+	// Incoming extended messages are routed by the ids we advertise, so a peer can send us
+	// ut_holepunch messages without advertising the extension itself. We have no id to reply with.
+	if !pc.supportsExtension(utHolepunch.ExtensionName) {
+		return
+	}
 	holepunchMsg := utHolepunch.Msg{
 		MsgType:  msgType,
 		AddrPort: addrPort,
@@ -3553,6 +3689,7 @@ func (t *Torrent) handleReceivedUtHolepunchMsg(msg utHolepunch.Msg, sender *Peer
 			// There's no better error code. The sender's address itself is invalid. I don't see
 			// this error message being appropriate anywhere else anyway.
 			sendMsg(sender, utHolepunch.Error, msg.AddrPort, utHolepunch.NoSuchPeer)
+			return nil
 		}
 		targets := t.peerConnsWithDialAddrPort(msg.AddrPort)
 		if len(targets) == 0 {
@@ -3571,6 +3708,17 @@ func (t *Torrent) handleReceivedUtHolepunchMsg(msg utHolepunch.Msg, sender *Peer
 	case utHolepunch.Connect:
 		holepunchAddr := msg.AddrPort
 		t.logger.Printf("got holepunch connect request for %v from %p", holepunchAddr, sender)
+		// Connects skip the dial rate limiter so the punch is timely, and any peer can send them
+		// for any address. Respect the half-open limits so a peer can't make us dial without bound.
+		if len(t.halfOpen) >= t.cl.config.HalfOpenConnsPerTorrent ||
+			t.cl.numHalfOpen >= t.cl.config.TotalHalfOpenConns {
+			torrent.Add("holepunch connects dropped at half-open limit", 1)
+			return nil
+		}
+		if !peerMayDirectDialTo(sender.bannableAddr, holepunchAddr.Addr()) {
+			torrent.Add("holepunch connects dropped for address scope", 1)
+			return nil
+		}
 		if g.MapContains(t.cl.undialableWithoutHolepunch, holepunchAddr) {
 			setAdd(&t.cl.undialableWithoutHolepunchDialedAfterHolepunchConnect, holepunchAddr)
 			if g.MapContains(t.cl.accepted, holepunchAddr) {
@@ -3649,6 +3797,15 @@ func (t *Torrent) canonicalShortInfohash() *infohash.T {
 	return t.infoHashV2.UnwrapPtr().ToShort()
 }
 
+func (t *Torrent) CloseWriters() error {
+	t.storageLock.RLock()
+	defer t.storageLock.RUnlock()
+	if t.storage == nil {
+		return nil
+	}
+	return t.storage.CloseWriters()
+}
+
 func (t *Torrent) iterShortInfohashes() iter.Seq[shortInfohash] {
 	return func(yield func(shortInfohash) bool) {
 		t.eachShortInfohash(func(short [20]byte) {
@@ -3695,13 +3852,13 @@ file:
 		key := f.piecesRoot.Value
 		var value strings.Builder
 		for i := f.BeginPieceIndex(); i < f.EndPieceIndex(); i++ {
-			hashOpt := t.piece(i).hashV2
-			if !hashOpt.Ok {
+			hashPtr := t.pieces[i].hashV2
+			if hashPtr == nil {
 				// All hashes must be present. This implementation should handle missing files, so
 				// move on to the next file.
 				continue file
 			}
-			value.Write(hashOpt.Value[:])
+			value.Write(hashPtr[:])
 		}
 		if value.Len() == 0 {
 			// Non-empty files are not recorded in piece layers.
@@ -3759,17 +3916,6 @@ func (t *Torrent) slogGroup() slog.Attr {
 
 // Get a chunk buffer from the pool. It should be returned when it's no longer in use. Do we
 // waste an allocation if we throw away the pointer it was stored with?
-func (t *Torrent) getChunkBuffer() []byte {
-	b := *t.chunkPool.Get().(*[]byte)
-	b = b[:t.chunkSize.Int()]
-	return b
-}
-
-func (t *Torrent) putChunkBuffer(b []byte) {
-	panicif.NotEq(cap(b), t.chunkSize.Int())
-	// Does this allocate? Are we amortizing against the cost of a large buffer?
-	t.chunkPool.Put(&b)
-}
 
 func (t *Torrent) withSlogger(base *slog.Logger) *slog.Logger {
 	return base.With(slog.Group(
@@ -3777,17 +3923,16 @@ func (t *Torrent) withSlogger(base *slog.Logger) *slog.Logger {
 		"ih", *t.canonicalShortInfohash()))
 }
 
-func (t *Torrent) endRequestIndexForFileIndex(fileIndex int) RequestIndex {
-	f := t.Files()[fileIndex]
-	end := intCeilDiv(uint64(f.offset)+uint64(f.length), t.chunkSize.Uint64())
-	return RequestIndex(end)
-}
-
 func (t *Torrent) wantReceiveChunk(reqIndex RequestIndex) bool {
+	pi := t.pieceIndexOfRequestIndex(reqIndex)
+	// With v2 a short piece can sit between full ones, leaving request indexes past its end that
+	// map to no chunk.
+	if pi >= t.numPieces() || reqIndex%t.chunksPerRegularPiece() >= t.pieceNumChunks(pi) {
+		return false
+	}
 	if t.checkValidReceiveChunk(t.requestIndexToRequest(reqIndex)) != nil {
 		return false
 	}
-	pi := t.pieceIndexOfRequestIndex(reqIndex)
 	if t.ignorePieceForRequests(pi) {
 		return false
 	}
@@ -3824,18 +3969,13 @@ func (t *Torrent) getFile(fileIndex int) *File {
 	return (*t.files)[fileIndex]
 }
 
-func (t *Torrent) fileMightBePartial(fileIndex int) bool {
-	f := t.getFile(fileIndex)
-	return t.piecesMightBePartial(f.BeginPieceIndex(), f.EndPieceIndex())
-}
-
 // Expand the piece range to include all pieces of the files in the original range.
 func (t *Torrent) expandPieceRangeToFullFiles(beginPieceIndex, endPieceIndex pieceIndex) (expandedBegin, expandedEnd pieceIndex) {
 	if beginPieceIndex == endPieceIndex {
 		return beginPieceIndex, endPieceIndex
 	}
-	firstFile := t.getFile(t.piece(beginPieceIndex).beginFile)
-	lastFile := t.getFile(t.piece(endPieceIndex-1).endFile - 1)
+	firstFile := t.getFile(t.piece(beginPieceIndex).beginFile())
+	lastFile := t.getFile(t.piece(endPieceIndex-1).endFile() - 1)
 	expandedBegin = firstFile.BeginPieceIndex()
 	expandedEnd = lastFile.EndPieceIndex()
 	return
@@ -3871,7 +4011,7 @@ func (t *Torrent) piecesMightBePartial(beginPieceIndex, endPieceIndex int) bool 
 	// Check for mixed completion.
 	var r roaring.Bitmap
 	r.AddRange(uint64(beginPieceIndex), uint64(endPieceIndex))
-	switch t._completedPieces.AndCardinality(&r) {
+	switch t._completedPieces.Bitmap.AndCardinality(&r) {
 	case 0, uint64(endPieceIndex - beginPieceIndex):
 		// We have either no pieces or all pieces and no dirty chunks.
 		return false
@@ -3893,15 +4033,16 @@ func (t *Torrent) hasActiveWebseedRequests() bool {
 }
 
 // Increment pieces dirtied for conns and aggregate upstreams.
-func (t *Torrent) incrementPiecesDirtiedStats(p *Piece, inc func(stats *ConnStats) bool) {
-	if len(p.dirtiers) == 0 {
+func (t *Torrent) incrementPiecesDirtiedStats(p Piece, inc func(stats *ConnStats) bool) {
+	dirtiers := p.state().dirtiers
+	if len(dirtiers) == 0 {
 		// Avoid allocating map.
 		return
 	}
 	// 4 == 2 peerImpls (PeerConn and webseedPeer) and 1 base * one AllConnStats for each of Torrent
 	// and Client.
 	distinctUpstreamConnStats := make(map[*ConnStats]struct{}, 6)
-	for c := range p.dirtiers {
+	for c := range dirtiers {
 		// Apply directly for each peer to avoid allocation.
 		inc(&c._stats)
 		// Collect distinct upstream connection stats.
@@ -3919,9 +4060,14 @@ func (t *Torrent) incrementPiecesDirtiedStats(p *Piece, inc func(stats *ConnStat
 }
 
 // Maximum end request index for the torrent (one past the last). There might be other requests that
-// don't make sense if padding files and v2 are in use.
+// don't make sense if padding files and v2 are in use. With v2 the request indexes of the short
+// pieces between files mean this lies past the torrent's length in chunks.
 func (t *Torrent) maxEndRequest() RequestIndex {
-	return RequestIndex(intCeilDiv(uint64(t.length()), t.chunkSize.Uint64()))
+	if t.numPieces() == 0 {
+		return 0
+	}
+	last := t.numPieces() - 1
+	return t.pieceRequestIndexBegin(last) + RequestIndex(t.pieceNumChunks(last))
 }
 
 // Avoids needing or indexing the pieces slice.
