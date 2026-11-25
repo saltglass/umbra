@@ -248,9 +248,10 @@ func (h *handlers) fileList(e *engine.Engine, hash string) []file {
 		}
 		if seed {
 			row.Availability = -1
-			if x.Index == 0 {
-				row.IsSeed = &seed
-			}
+		}
+		if x.Index == 0 {
+			// qBittorrent gives the first file is_seed whether it's true or not.
+			row.IsSeed = &seed
 		}
 		out = append(out, row)
 	}

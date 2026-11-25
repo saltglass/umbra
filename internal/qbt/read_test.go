@@ -193,6 +193,11 @@ func TestOtherReads(t *testing.T) {
 	if len(files) != 1 || files[0]["name"] != "a-film" || files[0]["priority"] != 1.0 {
 		t.Errorf("files: %v", files)
 	}
+	// The first file always says whether the torrent is seeding, false too,
+	// as qBittorrent 5.3 does (asked by hand in the dev stack, 2026-11-25).
+	if seed, ok := files[0]["is_seed"]; !ok || seed != false {
+		t.Errorf("first file's is_seed: %v (given %v), want false", seed, ok)
+	}
 	var tags []string
 	e.get(t, "/torrents/tags", &tags)
 	var cats map[string]map[string]any
