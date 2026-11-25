@@ -66,6 +66,36 @@ func TestStalledDownloadIsReconnected(t *testing.T) {
 	sameFiles(t, cfg.Folder, c)
 }
 
+// The safeguard dials the same peers again after closing a stalled
+// download's connections: anacrolix forgets a peer once its connection
+// closes, and a private torrent's one seeder would otherwise be gone until
+// its tracker's next announce (half an hour or more; never sooner than a
+// minute). Here nobody hands the peer back: the one seeder goes quiet, the
+// safeguard reconnects, the seeder sends again, and the download finishes.
+func TestAStalledDownloadDialsItsOnlyPeerAgain(t *testing.T) {
+	c := makeContent(t, "Stuck.Then.Not.2024", contentOpts{big: 1 << 20})
+	mcfg := newSeederConfig(false)
+	quiet := rate.NewLimiter(rate.Limit(1e-9), 16<<10)
+	mcfg.UploadRateLimiter = quiet
+	s := newSeederFrom(t, mcfg)
+	s.add(t, c)
+	e, cfg := openEngine(t, &loopbackNet{}, engineOpts{cfg: func(c *Config) { c.ReconnectStalledAfter = time.Second }})
+	hash, err := e.Add(AddRequest{Torrent: c.torrent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the torrent to run", func() bool { return engineTorrent(e, hash)() != nil })
+	tt := engineTorrent(e, hash)()
+	tt.AddPeers([]torrent.PeerInfo{s.peerInfo()})
+	eventually(t, "a connection to the seeder", func() bool { return len(tt.PeerConns()) == 1 })
+	eventually(t, "the stall to be noticed", func() bool { return !lastNudge(e, hash).IsZero() })
+
+	quiet.SetBurst(1 << 20)
+	quiet.SetLimit(rate.Limit(100 << 20))
+	waitFor(t, e, hash, "finishing from the same seeder, dialed again", 30*time.Second, func(s Status) bool { return s.Progress >= 1 })
+	sameFiles(t, cfg.Folder, c)
+}
+
 // When the safeguard may act again (Dan, 2026-11-05): a reconnect that
 // brought nothing is tried again after a minute, then only every 5
 // minutes; one that brought data makes the next stall a new one, acted on

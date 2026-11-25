@@ -397,6 +397,7 @@ func (e *Engine) startRunning(en *entry, now time.Time) {
 // (private) torrents would never get peers. So a stale torrent is only ever
 // started in a new client (reconcile).
 func (e *Engine) stopRunning(en *entry) {
+	en.redial = nil
 	if en.running() {
 		e.accountRun(en)
 		close(en.gone)
@@ -446,6 +447,10 @@ func (e *Engine) parkRunning(en *entry) {
 	t.DisallowDataDownload()
 	t.DisallowDataUpload()
 	en.parkedPeers = dialable(t.KnownSwarm())
+	if en.redial != nil { // the stall safeguard's, not given back yet
+		en.parkedPeers = append(en.parkedPeers, en.redial.peers...)
+		en.redial = nil
+	}
 	en.parkedMax = t.SetMaxEstablishedConns(0) // closes what is connected
 	en.parked = t
 }

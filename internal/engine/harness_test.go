@@ -455,12 +455,34 @@ func unstick(t *testing.T, get func() *torrent.Torrent, s *seeder) {
 			}
 			if still++; still >= 4 {
 				still = 0
-				for _, pc := range tt.PeerConns() {
+				// As the stall safeguard does: close the connections, and
+				// once they're gone dial the same peers again (anacrolix
+				// forgets a peer once its connection closes, and the test
+				// trackers are asked once a minute at most).
+				peers := dialable(tt.KnownSwarm())
+				if s != nil {
+					peers = append(peers, s.peerInfo())
+				}
+				closed := tt.PeerConns()
+				for _, pc := range closed {
 					_ = pc.Close()
 				}
-				if s != nil {
-					tt.AddPeers([]torrent.PeerInfo{s.peerInfo()})
-				}
+				go func() {
+					for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+						open := map[*torrent.PeerConn]bool{}
+						for _, pc := range tt.PeerConns() {
+							open[pc] = true
+						}
+						gone := true
+						for _, pc := range closed {
+							gone = gone && !open[pc]
+						}
+						if gone {
+							break
+						}
+					}
+					tt.AddPeers(peers)
+				}()
 			}
 		}
 	}()

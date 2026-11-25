@@ -76,6 +76,9 @@ type entry struct {
 	// stallRetries how many times in a row since then nothing arrived.
 	lastNudge    time.Time
 	stallRetries int
+	// redial is the peers to dial again once the connections the stall
+	// safeguard closed are gone (see redialLocked).
+	redial *redial
 	// space says why it waits for disk space, while it does (space.go).
 	space *SpaceWait
 	// share is its own speed limiters, made when it first runs (share.go).

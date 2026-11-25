@@ -2,6 +2,8 @@ package engine
 
 import (
 	"time"
+
+	"github.com/anacrolix/torrent"
 )
 
 // The stall safeguard. anacrolix now and then loses a request: the
@@ -9,8 +11,11 @@ import (
 // again. With many peers that goes unnoticed; with one seeder (common on
 // private trackers) the download hangs for good. So when a running,
 // unfinished torrent is connected to peers that have pieces and has received
-// nothing for ReconnectStalledAfter, its connections are closed; anacrolix
-// dials the peers it knows again, and its trackers hand them out again.
+// nothing for ReconnectStalledAfter, its connections are closed and the same
+// peers dialed again (redialLocked): anacrolix forgets a peer once its
+// connection closes, and its trackers hand them out again only at their next
+// announce (no tracker is asked more than once a minute, and real ones ask
+// for half an hour or more), so a private torrent's one seeder would be gone.
 //
 // The torrent itself is never dropped (that would make it tracker-blind, see
 // stopRunning), and there is no setting for it.
@@ -62,10 +67,47 @@ func noteStallTry(en *entry, now time.Time) {
 	en.lastNudge = now
 }
 
+// redial is the peers a torrent knew when the stall safeguard closed its
+// connections, to be dialed again once those connections are gone.
+type redial struct {
+	peers  []torrent.PeerInfo
+	closed []*torrent.PeerConn
+	at     time.Time
+}
+
+// redialWait is the longest the peers are kept back for connections that
+// don't go.
+const redialWait = 10 * time.Second
+
+// redialLocked gives a torrent back the peers the stall safeguard took, once
+// the connections it closed have gone: closing one only marks it, and a peer
+// added back while its connection is still listed is skipped (and forgotten
+// again) when anacrolix dials. After redialWait they're given back anyway.
+func (e *Engine) redialLocked(en *entry, now time.Time) {
+	r := en.redial
+	if r == nil || en.t == nil {
+		return
+	}
+	if now.Sub(r.at) < redialWait {
+		open := map[*torrent.PeerConn]bool{}
+		for _, pc := range en.t.PeerConns() {
+			open[pc] = true
+		}
+		for _, pc := range r.closed {
+			if open[pc] {
+				return
+			}
+		}
+	}
+	en.redial = nil
+	en.t.AddPeers(r.peers)
+}
+
 // reconnectStalledLocked applies the safeguard. Called from the heartbeat.
 func (e *Engine) reconnectStalledLocked(now time.Time) {
 	after := e.settings().ReconnectStalledAfter
 	for _, en := range e.ents {
+		e.redialLocked(en, now)
 		// Only a running torrent with its details that still wants data;
 		// paused, queued, held, checked and moved ones aren't running.
 		// A magnet waiting for its files to be chosen wants nothing yet.
@@ -86,6 +128,7 @@ func (e *Engine) reconnectStalledLocked(now time.Time) {
 			continue // nobody to get data from: waiting for peers, not stalled
 		}
 		noteStallTry(en, now)
+		en.redial = &redial{peers: dialable(en.t.KnownSwarm()), closed: conns, at: now}
 		for _, pc := range conns {
 			_ = pc.Close()
 		}

@@ -24,6 +24,10 @@ What changed in each version of Umbra, newest first.
 - **Fixed: a paused, queued or rotated-out torrent that runs again dials
   the peers it had** at once. Before, it waited for its tracker's next
   answer, which for a private torrent could be half an hour or more.
+- **Fixed: a download that stops receiving dials its peers again** when
+  Umbra reconnects it (after 2 minutes with nothing arriving). Before, the
+  reconnect dropped them, and a private torrent with one seeder waited
+  for its tracker's next answer.
 - Dependencies brought up to date.
 
 ## 0.4.0 (2026-11-15)
