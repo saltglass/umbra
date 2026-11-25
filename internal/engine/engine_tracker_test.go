@@ -197,7 +197,13 @@ func TestSeedingRotationKeepsTorrentsReachable(t *testing.T) {
 	case <-time.After(40 * time.Second):
 		t.Fatal("the rotated-in seed never uploaded to a leecher")
 	}
+	// Still announced: no tracker is asked more than once a minute, so ask
+	// it now, as the Trackers tab's Reannounce does. A torrent cut off from
+	// its tracker (the tracker-blind bug) is never heard from.
 	before := tr.called(c.hash)
+	if err := e.Reannounce([]string{c.hash}); err != nil {
+		t.Fatal(err)
+	}
 	eventuallyWithin(t, 10*time.Second, "the tracker to hear from the seed again", func() bool { return tr.called(c.hash) > before })
 }
 

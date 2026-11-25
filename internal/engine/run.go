@@ -409,6 +409,7 @@ func (e *Engine) stopRunning(en *entry) {
 	if en.parked != nil {
 		en.parked.Drop()
 		en.parked = nil
+		en.parkedPeers = nil
 		e.stale[en.rec.Hash] = true
 	}
 }
@@ -444,16 +445,38 @@ func (e *Engine) parkRunning(en *entry) {
 	en.dirty = true
 	t.DisallowDataDownload()
 	t.DisallowDataUpload()
+	en.parkedPeers = dialable(t.KnownSwarm())
 	en.parkedMax = t.SetMaxEstablishedConns(0) // closes what is connected
 	en.parked = t
+}
+
+// dialable is the peers of a torrent's known swarm that can be dialed
+// again: all but those that connected to us, whose address is the port
+// they dialed from (they connect again by themselves). anacrolix forgets a
+// peer once its connection closes, so a parked torrent would otherwise have
+// no one to dial when it runs again, until its trackers are next asked
+// (they ask for half an hour or more; no tracker is asked more than once a
+// minute), and a private torrent has no DHT or peer exchange to fall back
+// on. Each peer keeps its source, so a private torrent's rules still apply.
+func dialable(swarm []torrent.PeerInfo) []torrent.PeerInfo {
+	out := swarm[:0]
+	for _, p := range swarm {
+		if p.Source != torrent.PeerSourceIncoming {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // unparkRunning runs a parked torrent again.
 func (e *Engine) unparkRunning(en *entry, now time.Time) {
 	t := en.parked
 	en.parked = nil
-	// Giving the connection limit back also dials the peers it already knew, at
-	// once (its trackers may not be asked for new ones for a while).
+	// The peers it knew when it was parked, then the connection limit back,
+	// which dials them at once (its trackers may not be asked for new ones for
+	// a while).
+	t.AddPeers(en.parkedPeers)
+	en.parkedPeers = nil
 	t.SetMaxEstablishedConns(en.parkedMax)
 	t.AllowDataDownload()
 	t.AllowDataUpload()

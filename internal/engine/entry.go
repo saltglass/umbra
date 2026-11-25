@@ -29,11 +29,13 @@ type entry struct {
 	gone    chan struct{} // closed when the torrent stops running; ends its watcher
 	// parked is the torrent while it is paused in place (see parkRunning): still
 	// in the client, with no connections and no data moving either way. parkedMax
-	// is the connection limit to give it back when it runs again. baseDown and
+	// is the connection limit to give it back when it runs again, and
+	// parkedPeers the peers to dial then (see parkRunning). baseDown and
 	// baseUp are what the client's counters already held when it last started
 	// running (a parked torrent's counters carry on from the run before).
 	parked           *torrent.Torrent
 	parkedMax        int
+	parkedPeers      []torrent.PeerInfo
 	baseDown, baseUp int64
 
 	// have is the bytes verified so far, of all files; wantSize and
