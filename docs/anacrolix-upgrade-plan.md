@@ -1,6 +1,25 @@
 # Upgrading anacrolix/torrent (medium)
 
-Plan, 2026-11-25. Not started: waiting for Dan's OK.
+Plan, 2026-11-25. **Under way since 2026-11-25** (Dan: "do whatever you
+feel necessary. Submit pull requests as well"), on the branch
+`anacrolix-upgrade`. Where the work differs from this plan:
+
+- **Patch 3 is a flag, not a missing map entry.** Treating "the torrent
+  has no entry for this tracker" as "removed" broke upstream's own
+  `TestReAddForcesFreshStartedAnnounce`; an explicit `trackerRemoved` on
+  the announce state, cleared when the tracker is added back, doesn't.
+- **A parked torrent keeps its peers.** Four engine tests failed: they
+  had passed only because the test tracker re-announced every second, and
+  no tracker is asked more than once a minute now. A paused torrent had
+  never kept the peers it knew (anacrolix forgets a peer once its
+  connection closes), so on resume it waited for the tracker. The engine
+  now keeps them (`parkRunning`) and dials them on resume; the rotation
+  test asks with `Reannounce`.
+- **Local peer discovery** is set off explicitly and pinned, with
+  `ListenPacket` and the HTTPS certificate check.
+- **Offered upstream:** pull requests #1275 (patch 3) and #1276 (patch
+  4), issue #1277 (patch 7). Upstream's `CONTRIBUTING.md` asks for no
+  issue first; patch 7 got one anyway, as it reshapes rate limiting.
 
 Umbra builds against our own patched copy of anacrolix/torrent v1.61.0
 (`third_party/anacrolix-torrent`, its changes in `PATCHES.md`). Upstream has
@@ -186,11 +205,10 @@ the next upgrade drops that patch; if not, the patch stays here.
 12. **Offer patch 3 upstream, and ask about 4 and 7** (see above), each
     read by Dan first.
 
-## Questions for Dan
+## Decided (Dan, 2026-11-25)
 
-1. Go ahead, based on upstream master at a fixed commit (recommended), or
-   wait for v1.64.0?
-2. Offer patch 3 upstream as a pull request, and ask about 4 and 7 in
-   issues, under your GitHub account, each shown to you before it goes?
-3. Patch 10: try upstream's version first (recommended), or keep ours
-   without trying?
+1. Go ahead, based on upstream master at a fixed commit (`86c739b7`).
+2. Offer the changes upstream, without showing each one first ("Submit
+   pull requests as well").
+3. Patch 10: left to Claude ("do whatever you feel necessary"):
+   upstream's version, as long as the engine's tests pass with it.

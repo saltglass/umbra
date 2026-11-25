@@ -288,15 +288,16 @@ come across with the engine and must keep passing.
   announcing stay off in the client config; a test pins each. (Port
   forwarding *from the VPN provider*, through the tunnel, is a separate,
   opt-in feature: see "VPN".)
-- **Private torrents never use the DHT or peer exchange.** anacrolix ignores
-  the private flag (BEP 27), so the engine enforces it itself
+- **Private torrents never use the DHT or peer exchange.** anacrolix
+  ignored the private flag (BEP 27) until v1.62.0, so the engine enforces
+  it itself, and still does as a second guard
   (`TestPrivateTorrentsNeverUseTheDHTOrPeerExchange`).
 - **Pause in place, never drop-and-re-add.** anacrolix keeps tracker state
   per (tracker, info hash) for the life of a client and sends later announce
   results to the first torrent added; a torrent dropped and re-added to the
   same client never gets tracker peers again
-  (`TestAnacrolixGivesAReAddedTorrentItsTrackerPeers` now pins the fix in
-  our patched anacrolix; the engine keeps its workaround anyway). Pause, queue and
+  (`TestAnacrolixGivesAReAddedTorrentItsTrackerPeers` now pins the fix,
+  upstream's since #1081; the engine keeps its workaround anyway). Pause, queue and
   seed rotation *park* a torrent; anything that must drop one (recheck, move,
   removal) marks it stale so the client is rebuilt before it runs again.
 - **Stalled downloads are reconnected, never dropped** (`stall.go`, Dan
@@ -489,18 +490,22 @@ spoofed headers. Never weaken auth to make something work.
 
 ## Gotchas
 
-- **Umbra builds against a patched anacrolix/torrent v1.61.0**
-  (`third_party/anacrolix-torrent`, see its `PATCHES.md`): re-added
-  torrents get tracker peers, dropping a torrent doesn't stall other
-  announces, `ModifyTrackers` works, `Reannounce()` exists, a data race is
-  fixed, a dropped torrent that was garbage collected doesn't delay the
-  next one, each torrent can have rate limiters of its own, a piece checked
-  after its torrent was dropped doesn't crash the process, and a piece
-  with an empty file inside it is read and written whole (the default
-  file io memory-maps files, and an empty one can't be mapped), and
-  closing a torrent unmaps its files (they stayed mapped for ever, so a
-  removed torrent's deleted files kept their disk space). Upgrading anacrolix means re-applying `umbra.patch` and its tests.
-  Not offered upstream yet: ask Dan first.
+- **Umbra builds against a patched anacrolix/torrent, upstream's master
+  at `86c739b7`** (2026-11-25, after v1.63.0; `third_party/anacrolix-torrent`,
+  see its `PATCHES.md` and docs/anacrolix-upgrade-plan.md). Three changes
+  are still ours: `ModifyTrackers` works for regular trackers,
+  `Reannounce()` exists, and each torrent can have rate limiters of its
+  own. Upstream has fixed the other eight we carried on v1.61.0 (their
+  tests stay). Offered upstream 2026-11-25 (Dan): pull requests #1275
+  (`ModifyTrackers`) and #1276 (`Reannounce`), issue #1277 (rate limiters).
+  Upgrading anacrolix means re-applying `umbra.patch` and running its
+  tests; drop a change once upstream has it. Move to v1.64.0 when it's out.
+- **No tracker is asked more than once a minute** (anacrolix since
+  v1.62.0), whatever it asks for. Tests can't wait for regular announces:
+  ask with `Reannounce`, or use a tracker that refuses (retried after
+  `FailedAnnounceMinInterval`). A parked torrent keeps the peers it knew
+  and dials them when it runs again (`parkRunning`): anacrolix forgets a
+  peer once its connection closes.
 - **Speed limits are shared per torrent** (`engine/share.go`, M4): each
   running torrent has its own limiters (the anacrolix patch's change 7),
   and each beat the engine shares the global limits out between them; the

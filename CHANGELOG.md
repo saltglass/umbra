@@ -2,6 +2,30 @@
 
 What changed in each version of Umbra, newest first.
 
+## Unreleased
+
+- **A newer torrent library.** Umbra's engine, anacrolix/torrent, moves
+  from v1.61.0 to its development version of 2026-11-25 (commit
+  `86c739b7`, after v1.63.0). It fixes crashes and resource exhaustion that
+  malicious peers, trackers and crafted torrents could cause (six security
+  advisories), and uses less memory per torrent. Eight of the eleven fixes
+  Umbra carried in its own copy are now the library's own.
+- **Changed: HTTPS trackers' certificates are checked.** A tracker with an
+  invalid or self-signed certificate now fails, with its error in the
+  Trackers tab. Before, any certificate was accepted.
+- **Changed: no tracker is asked for peers more than once a minute**,
+  whatever it asks for; one that keeps failing is asked less and less
+  often, up to every 30 minutes. Reannounce still asks at once.
+- **Changed: a torrent whose files would clash on disk is refused** (two
+  files at one path, or a file where another needs a folder), and so is
+  one whose files, already on disk, lead through a link out of its
+  folder. An empty file already there is left as it is. A download or
+  category folder that is itself a link still works.
+- **Fixed: a paused, queued or rotated-out torrent that runs again dials
+  the peers it had** at once. Before, it waited for its tracker's next
+  answer, which for a private torrent could be half an hour or more.
+- Dependencies brought up to date.
+
 ## 0.4.0 (2026-11-15)
 
 - **For the Mac app.** Four opt-in environment variables let the native
