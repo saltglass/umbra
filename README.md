@@ -1,4 +1,19 @@
 # Umbra
+> [!NOTE]
+> **A note from the author**
+>
+> Umbra was created with one goal in mind and that was to have a built-in
+> VPN so I don't have to deal with other solutions such as Gluetun,
+> router configs, etc. As such, it runs well and is essentially feature
+> complete.
+> 
+> I would be delighted if others adopted it, though that is not the goal. I
+> valued depth over breadth when directing Claude in its creation, so it will
+> never be as robust as QBitTorrent or Deluge, etc. With that said, I do hope
+> you try it out and like it.
+>
+> As for going forward, it will continue to receive security updates, and if
+> there's a new feature I would like, I'll add it.
 
 A self-hosted BitTorrent client with a web interface, and a drop-in
 replacement for qBittorrent.
