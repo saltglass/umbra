@@ -498,8 +498,9 @@ spoofed headers. Never weaken auth to make something work.
   are still ours: `ModifyTrackers` works for regular trackers,
   `Reannounce()` exists, and each torrent can have rate limiters of its
   own. Upstream has fixed the other eight we carried on v1.61.0 (their
-  tests stay). Offered upstream 2026-11-25 (Dan): pull requests #1275
-  (`ModifyTrackers`) and #1276 (`Reannounce`), issue #1277 (rate limiters).
+  tests stay). Offered upstream 2026-11-25 (Dan): #1275 (`ModifyTrackers`,
+  merged 2026-11-26, after `86c739b7`), #1276 (`Reannounce`), and #1288
+  (rate limiters, 2026-11-28, which upstream asked for on issue #1277).
   Upgrading anacrolix means re-applying `umbra.patch` and running its
   tests, and setting the version in go.mod's `require` too (peers and
   trackers see it); drop a change once upstream has it. Move to v1.64.0 when it's out.
