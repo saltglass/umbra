@@ -153,14 +153,15 @@ Environment variables (everything else is set in the web app):
 | `UMBRA_SECRET_KEY` | generated in the data folder | Encrypts stored credentials; keep it safe |
 | `UMBRA_RESET_AUTH` | `false` | `true` turns password sign-in back on at startup |
 
-Five more exist for the Mac app (embedding Umbra as a helper process) and
+Five more exist for the desktop apps that embed Umbra as a helper process
+(the Mac app, and umbra-desktop for Windows and Linux, in development) and
 do nothing unless set; normal installs don't need them:
 
 | Variable | What it does |
 |---|---|
 | `UMBRA_LISTEN` | `host:port` to listen on, e.g. `127.0.0.1:0` (port 0 picks a free one). Unset: every interface on `UMBRA_PORT` |
 | `UMBRA_ADDR_FILE` | File Umbra writes its actual listening address to once it's ready: answering, with the torrent engine started (or the reason it couldn't start known and shown). Umbra waits at most 10 seconds for the engine before answering anyway |
-| `UMBRA_LAUNCH_TOKEN` | Random token (32+ characters); a request with the `X-Umbra-Launch-Token` header is the owner, no sign-in. Only with a loopback `UMBRA_LISTEN` and only from loopback connections; never works on the qBittorrent API |
+| `UMBRA_LAUNCH_TOKEN` | Random token (32+ characters); a request with the `X-Umbra-Launch-Token` header is the owner, no sign-in. Only with a loopback `UMBRA_LISTEN` and only from loopback connections; never works on the qBittorrent API. While it is set, the bypass list is ignored and a request whose `Host` header isn't `127.0.0.1` or `localhost` with Umbra's port is refused (421), so a web page can't reach Umbra by DNS rebinding |
 | `UMBRA_EXIT_WITH_PARENT` | `true` shuts Umbra down cleanly when standard input closes (the app that started it has died) |
 | `UMBRA_HOLD_UNTIL_VPN` | `true`: while no VPN is saved and nobody has ever chosen "Start without VPN", every torrent is held and nothing touches the network (no peer port, no DHT, no trackers, no fetching a `.torrent` from a web address); the web app works, so a VPN can be added. Adding a VPN releases it; so does "Start without VPN", and that choice is remembered, so later launches don't hold again. An install that already has a VPN, or made that choice, is unaffected. Unset: a new install runs on your own connection until you add a VPN, as always |
 
@@ -497,6 +498,8 @@ golangci-lint. `just` lists every task; the main ones:
   (`git config core.hooksPath .githooks` enforces it)
 - `just gen`: regenerate code after changing `api/openapi.yaml`
 - `just build`: `bin/umbra` with the web app inside
+- `just build-desktop <os> <arch>`: the same for a desktop app's helper
+  (`darwin arm64`, `windows amd64`, `linux amd64`)
 - `just image-local`: a container image for this computer, as
   `ghcr.io/saltglass/umbra:dev`
 

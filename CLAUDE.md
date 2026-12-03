@@ -20,7 +20,9 @@ replacement for qBittorrent.
   2026-11-07 (docs/m8-plan.md); its check on a real server is still to
   come. **M10, saving files to your computer** (a finished file, or a
   torrent as a zip), built 2026-11-09 (docs/m10-plan.md); its check on a
-  real server is still to come. `PLAN.md` is the plan.
+  real server is still to come. `PLAN.md` is the plan. **umbra-desktop M0** (the helper's window
+  sign-in, Host check and Windows build check, planned 2026-12-03; its
+  docs/m0-plan.md, steps A1 to A3) is in progress.
 - Dan's own instance (deployment, hosts, history of decisions) goes in the
   git-ignored `CLAUDE.local.md`. Nothing private goes in this file.
 
@@ -70,9 +72,11 @@ See PLAN.md for the milestone order. In short:
   multiple users.
 - **Non-goals:** searching indexers, managing media libraries, streaming or
   playback, UPnP/NAT-PMP on the user's router, auto-updating, Kubernetes
-  manifests, Postgres or any database besides SQLite. The Mac app is a separate project
-  (`umbra-macos`: a native interface with this server inside it as a
-  helper process). No desktop interface lives in this repo.
+  manifests, Postgres or any database besides SQLite. The desktop apps are
+  separate projects: `umbra-macos` (a native Mac interface) and
+  `umbra-desktop` (Windows and Linux: a Tauri shell showing this web
+  page). Both run this server as a helper process. The *desktop mode* of
+  the web page will live here (umbra-desktop M1); the shells don't.
 
 ## Stack
 
@@ -114,8 +118,13 @@ If one is missing or wrong, fix the Justfile and this list together.
 - `just fmt`: format all code
 - `just gen`: regenerate Go and TS code from `api/openapi.yaml`
 - `just build`: production binary with the UI embedded, in `bin/umbra`
-- `just build-mac`: the same for macOS on Apple silicon, in
-  `bin/umbra-darwin-arm64`
+- `just build-desktop <os> <arch>`: the same for the desktop apps'
+  helper: `darwin arm64`, `windows amd64` or `linux amd64`, in
+  `bin/umbra-<os>-<arch>` (`.exe` on Windows). `just build-mac` is
+  `build-desktop darwin arm64`
+- `just test-windows`: `go vet` and every package's tests built (not run)
+  for `windows/amd64`, so a change that breaks the Windows build shows up
+  on the Mac
 - `just image` / `just image-local`: container image for amd64+arm64 /
   for this machine, loaded into Docker
 - `just load`: the engine's memory with 100 made-up seeding torrents, small
@@ -179,7 +188,8 @@ Built so far:
 - `internal/auth/`: accounts, sessions, API key, bypass list, client IPs
   behind trusted proxies, single sign-on (`sso.go`: OIDC with PKCE, linked
   once to the account; its tests use a fake Authentik in
-  `internal/api/sso_test.go`)
+  `internal/api/sso_test.go`), the desktop window's tickets and sessions
+  (`desktop.go`; its routes are `internal/api/desktop.go`)
 - `internal/settings/`: settings groups stored as JSON rows, cached in
   memory; credentials sealed with `internal/secrets`
 - `internal/prefs/`: per-user UI preferences (columns, theme, panel height)
@@ -226,7 +236,8 @@ Built so far:
   sender (`mail.go`, through an `engine.Network`: the OS's, or loopback
   only in development; never the VPN) and the watcher that decides what
   to tell, once each (`watch.go`)
-- `tools/demo/`: `just demo`'s catalogue and leecher; its tracker,
+- `tools/demo/`: `just demo`'s catalogue and leecher (`-token` or
+  `UMBRA_DEMO_TOKEN` lets it drive an app's helper); its tracker,
   seeders and made-up torrents (all zeros, so nothing is stored to seed
   them) are in `tools/internal/swarm/`, shared with the dev stack
 - `tools/stack/`, `dev/stack/`: the dev stack: its swarm (test-pattern
@@ -419,7 +430,7 @@ spoofed headers. Never weaken auth to make something work.
 
 - Env vars are bootstrap only: `UMBRA_DATA_DIR`, `UMBRA_PORT` (default
   **7979**), `UMBRA_URL_BASE`, `UMBRA_SECRET_KEY`, `UMBRA_RESET_AUTH`.
-- Six more exist for the Mac app and are off unless set:
+- Six more exist for the desktop apps (umbra-macos, umbra-desktop) and are off unless set:
   `UMBRA_LISTEN` (host:port to listen on, e.g. `127.0.0.1:0` for a free
   port; unset = every interface on `UMBRA_PORT`), `UMBRA_ADDR_FILE` (file
   Umbra writes its real address to once ready: the web port opens first,
@@ -435,6 +446,21 @@ spoofed headers. Never weaken auth to make something work.
   token's holder, and no one else, may make a torrent from a file or
   folder anywhere on the computer and seed it in place; never the data
   folder, anything in it, or a folder holding it).
+- While a launch token is set, every request whose `Host` isn't
+  `127.0.0.1:<port>` or `localhost:<port>` (`[::1]:<port>` on an IPv6
+  listener) gets 421, `<port>` being the one the connection arrived on:
+  this stops DNS rebinding. The bypass list is ignored in both APIs.
+- umbra-desktop signs its window in with `POST /api/v1/auth/desktop-ticket`
+  (the launch token in the header only): a ticket of 32 random bytes,
+  good once, for 30 s, at most 8 waiting. The window opens
+  `GET /desktop/start?ticket=…`, which sets the usual `umbra_session`
+  cookie (a browser-session cookie) and answers 303 to the URL base.
+  That is a desktop session: `ViaLaunch` with `Identity.Desktop`,
+  loopback only, in memory only (never in the database or a backup), ending
+  when Umbra stops or on sign-out, at most 64. It never opens `/api/v2` and
+  can't mint tickets. A bad ticket gets an "Open Umbra from its app" page
+  (403). Both routes exist only with a launch token. Tickets are hidden in
+  logs.
 - The peer port (TCP+UDP) is a setting, separate from the web port.
 - Everything else lives in the database and is edited in the UI.
 - `GET /ping`: unauthenticated, no external calls, for healthchecks. The

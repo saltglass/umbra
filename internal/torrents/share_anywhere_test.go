@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -15,21 +14,6 @@ import (
 // UMBRA_SHARE_ANYWHERE (the Mac app): the app that started Umbra may make
 // a torrent from a file or folder anywhere on the computer, and seed it
 // from where it is, without copying or moving it.
-
-// inode is a file's number on its disk: the same file has the same one,
-// so a file copied or moved to another disk would not.
-func inode(t *testing.T, p string) uint64 {
-	t.Helper()
-	st, err := os.Stat(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sys, ok := st.Sys().(*syscall.Stat_t)
-	if !ok {
-		t.Skip("this system doesn't give file numbers")
-	}
-	return sys.Ino
-}
 
 // entries lists what is in a folder, by name.
 func entries(t *testing.T, dir string) []string {

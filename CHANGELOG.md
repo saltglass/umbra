@@ -4,6 +4,25 @@ What changed in each version of Umbra, newest first.
 
 ## Unreleased
 
+- **For the desktop app: signing its window in.** Umbra run as a helper
+  by umbra-desktop (Windows and Linux; in development) can now sign the
+  app's window in without an account. With `UMBRA_LAUNCH_TOKEN` set, the
+  app asks `POST /api/v1/auth/desktop-ticket` (the launch token in the
+  header) for a ticket, good once for 30 seconds, and the window opens
+  `/desktop/start?ticket=...`, which signs it in and redirects to Umbra.
+  The session lives in memory only, ends when Umbra stops or on sign-out,
+  and never reaches the qBittorrent API. Without a launch token neither
+  route exists, and tickets are hidden in the logs.
+- **Changed, only while `UMBRA_LAUNCH_TOKEN` is set:** the bypass list is
+  ignored (in both APIs), and a request whose `Host` header isn't
+  `127.0.0.1` or `localhost` with Umbra's own port is refused (421), so a
+  web page can't reach the helper by DNS rebinding. Normal installs are
+  unaffected.
+- **For development:** `just demo`'s tool (`tools/demo`) takes `-token`
+  (or `UMBRA_DEMO_TOKEN`) so it can drive an Umbra that an app started as
+  its helper. `just build-desktop <os> <arch>` builds the helper for
+  macOS (Apple silicon), Windows or Linux (`just build-mac` stays), and
+  `just test-windows` checks that Umbra and its tests compile for Windows.
 - **A newer torrent library.** Umbra's engine, anacrolix/torrent, moves
   from v1.61.0 to its development version of 2026-11-25 (commit
   `86c739b7`, after v1.63.0). It fixes crashes and resource exhaustion that

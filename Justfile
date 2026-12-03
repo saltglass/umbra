@@ -145,11 +145,47 @@ build: web-deps
     cd web && npm run build
     CGO_ENABLED=0 go build -trimpath -ldflags '{{ldflags}}' -o bin/umbra ./cmd/umbra
 
-# Build the macOS (Apple silicon) binary, with the web UI embedded, into
-# ./bin/umbra-darwin-arm64. The Mac app (umbra-macos) ships it as a helper.
-build-mac: web-deps
-    cd web && npm run build
-    GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags '{{ldflags}}' -o bin/umbra-darwin-arm64 ./cmd/umbra
+# Build the binary for one desktop system, with the web UI embedded, into
+# ./bin/umbra-<os>-<arch> (.exe on Windows): `just build-desktop darwin arm64`,
+# `windows amd64` or `linux amd64`. The desktop apps (umbra-macos,
+# umbra-desktop) ship it as a helper. (`just --list` shows the last line.)
+# Build one desktop system's binary into ./bin/umbra-<os>-<arch>[.exe]
+build-desktop os arch: web-deps
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{os}}-{{arch}}" in darwin-arm64|windows-amd64|linux-amd64) ;; *) echo "build-desktop takes darwin arm64, windows amd64 or linux amd64"; exit 2;; esac
+    ext=""
+    if [ "{{os}}" = windows ]; then ext=".exe"; fi
+    (cd web && npm run build)
+    GOOS={{os}} GOARCH={{arch}} CGO_ENABLED=0 go build -trimpath -ldflags '{{ldflags}}' -o "bin/umbra-{{os}}-{{arch}}${ext}" ./cmd/umbra
+
+# The macOS (Apple silicon) binary: `just build-desktop darwin arm64`
+build-mac: (build-desktop "darwin" "arm64")
+
+# Check that everything compiles for Windows: go vet, and every package's
+# tests built (not run; running them on Windows is for later). Needs no
+# Windows machine.
+# Check that Umbra and its tests compile for Windows (go vet, test builds)
+test-windows:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    export GOOS=windows GOARCH=amd64
+    dir="$(mktemp -d)"
+    trap 'rm -rf "$dir"' EXIT
+    failed=0
+    go vet ./... || failed=1
+    # `go test -c` takes one package at a time (and builds nothing for one
+    # without tests). Every package is tried, so one problem doesn't hide
+    # the rest.
+    for pkg in $(go list ./...); do
+        go test -c -o "$dir/${pkg//\//_}.test.exe" "$pkg" || failed=1
+    done
+    if [ "$failed" = 0 ]; then
+        echo "ok: vet and test builds for windows/amd64"
+    else
+        echo "FAILED: Umbra doesn't yet compile (or vet clean) for windows/amd64; see above"
+    fi
+    exit "$failed"
 
 # Build the container image for amd64 and arm64 (checks both build; loads
 # nothing). `just image-local` builds and loads one for this machine.
