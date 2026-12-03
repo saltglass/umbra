@@ -284,7 +284,11 @@ func serve(stdin io.Reader, stdout, stderr io.Writer) int {
 			QBT: qbt.Router(qbt.Deps{
 				Auth: app.auth, Settings: app.settings, Torrents: svc, Logger: logger, URLBase: cfg.URLBase,
 			}),
-			UI:         ui.Handler(cfg.URLBase),
+			UI:        ui.Handler(cfg.URLBase),
+			CheckHost: app.auth.CheckHost,
+			Desktop: func(next http.Handler) http.Handler {
+				return api.DesktopStart(app.auth, cfg.URLBase, logger, next)
+			},
 			ClientAddr: app.auth.ClientAddr,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,

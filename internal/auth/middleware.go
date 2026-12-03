@@ -34,8 +34,12 @@ const LaunchTokenHeader = "X-Umbra-Launch-Token" // #nosec G101 -- a header name
 type Identity struct {
 	Via  Via
 	User *User
-	// Token is the session token, for ViaSession.
+	// Token is the session token, for ViaSession and a desktop session.
 	Token string
+	// Desktop is true for ViaLaunch let in by a desktop session (the
+	// cookie /desktop/start sets for a desktop app's window), false when the
+	// launch token itself came in the header.
+	Desktop bool
 }
 
 // RequestInfo is what Identify learned about a request, whether or not it
@@ -65,9 +69,14 @@ func Info(ctx context.Context) RequestInfo {
 // request context. It never rejects anything; handlers or Require do.
 //
 // Order: the launch token (when one is set), then the API key (X-Api-Key
-// header or apikey query parameter), then the session cookie, then the
-// bypass list. A launch token that is sent but not accepted lets nothing
-// else in either.
+// header or apikey query parameter), then the session cookie (a desktop
+// session first, then an account's), then the bypass list. A launch token
+// that is sent but not accepted lets nothing else in either.
+//
+// While a launch token is set the bypass list is ignored entirely: Umbra
+// is then an app's private helper, and a bypass list restored from a
+// backup of a server Umbra (127.0.0.1, say) would let any program on the
+// computer in.
 func (s *Service) Identify(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sec := s.settings.Security()
@@ -93,7 +102,13 @@ func (s *Service) Identify(next http.Handler) http.Handler {
 			} else {
 				ri.BadAPIKey = true
 			}
-		} else if c := SessionCookieFrom(r); c != nil {
+		} else if c := SessionCookieFrom(r); c != nil && s.LaunchTokenSet() && s.isDesktopSession(c.Value) {
+			// A desktop session is the launch owner, on the same terms as
+			// the token: over a loopback connection only.
+			if remoteAddr(r).IsLoopback() && ri.ClientIP.IsLoopback() {
+				ri.Identity = &Identity{Via: ViaLaunch, Token: c.Value, Desktop: true}
+			}
+		} else if c != nil {
 			u, err := s.SessionUser(r.Context(), c.Value)
 			switch {
 			case err != nil && r.Context().Err() != nil:
@@ -108,7 +123,7 @@ func (s *Service) Identify(next http.Handler) http.Handler {
 			}
 		}
 
-		if ri.Identity == nil && !ri.BadAPIKey && launch == "" && inAny(ri.ClientIP, settings.Prefixes(sec.BypassNetworks)) {
+		if ri.Identity == nil && !ri.BadAPIKey && !s.LaunchTokenSet() && inAny(ri.ClientIP, settings.Prefixes(sec.BypassNetworks)) {
 			ri.Identity = &Identity{Via: ViaBypass}
 		}
 

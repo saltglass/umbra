@@ -197,3 +197,34 @@ func TestHideValue(t *testing.T) {
 		t.Errorf("short values were hidden: %q", got)
 	}
 }
+
+// A desktop app window's sign-in ticket is hidden wherever it turns up: in
+// a full address, a bare path, a message or an attribute named for it.
+func TestDesktopTicketsAreHidden(t *testing.T) {
+	const ticket = "TICKETabcdefghijklmnopqrstuvwxyz0123456789_-"
+	var out bytes.Buffer
+	log, b := newLogger(&out)
+	log.Info("opened http://127.0.0.1:7979/desktop/start?ticket=" + ticket)
+	log.Warn("http request", "path", "/desktop/start?ticket="+ticket+"&x=1", "client", "127.0.0.1")
+	log.Info("issued", "ticket", ticket)
+	log.Error("failed", "error", fmt.Errorf("GET /umbra/desktop/start?TICKET=%s: refused", ticket))
+
+	var kept strings.Builder
+	for _, e := range b.Find(Query{}).Entries {
+		kept.WriteString(e.Message)
+		for _, a := range e.Attrs {
+			kept.WriteString(" " + a.Key + "=" + a.Value)
+		}
+		kept.WriteString("\n")
+	}
+	for name, text := range map[string]string{"the buffer": kept.String(), "the output": out.String()} {
+		if strings.Contains(text, "TICKETabc") || strings.Contains(text, "0123456789_-") {
+			t.Errorf("%s has the ticket:\n%s", name, text)
+		}
+		for _, keep := range []string{"/desktop/start?ticket=" + Hidden, "x=1", "client=127.0.0.1"} {
+			if !strings.Contains(text, keep) {
+				t.Errorf("%s lost %q:\n%s", name, keep, text)
+			}
+		}
+	}
+}

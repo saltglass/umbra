@@ -39,6 +39,9 @@ type env struct {
 	prefs *prefs.Service
 	// auth is the auth service, for setting a launch token (launch_test.go).
 	auth *auth.Service
+	// out is everything logged, debug lines too, as it would reach stdout
+	// (desktop_test.go checks no ticket gets there).
+	out *syncBuffer
 }
 
 func newEnv(t *testing.T) *env {
@@ -56,7 +59,8 @@ func newEnvWith(t *testing.T, before func(*torrents.Service)) *env {
 		t.Fatal(err)
 	}
 	logBuf := logs.NewBuffer()
-	logger := slog.New(logBuf.Handler(slog.DiscardHandler))
+	out := &syncBuffer{}
+	logger := slog.New(logBuf.Handler(slog.NewTextHandler(out, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	st, err := settings.New(context.Background(), db, box, logger)
 	if err != nil {
 		t.Fatal(err)
@@ -82,8 +86,12 @@ func newEnvWith(t *testing.T, before func(*torrents.Service)) *env {
 	mailer := &fakeMailer{}
 	preferences := prefs.New(db)
 	h := server.New(server.Options{
-		Logger:   logger,
-		Identify: a.Identify,
+		Logger:    logger,
+		Identify:  a.Identify,
+		CheckHost: a.CheckHost,
+		Desktop: func(next http.Handler) http.Handler {
+			return DesktopStart(a, "", logger, next)
+		},
 		API: Router(Deps{
 			Settings: st, Auth: a, Preferences: preferences, Events: broker,
 			Torrents: svc, Feed: feed,
@@ -93,7 +101,7 @@ func newEnvWith(t *testing.T, before func(*torrents.Service)) *env {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	jar, _ := cookiejar.New(nil)
-	return &env{srv: srv, settings: st, browser: &http.Client{Jar: jar}, logs: logBuf, logger: logger, mailer: mailer, prefs: preferences, auth: a}
+	return &env{srv: srv, settings: st, browser: &http.Client{Jar: jar}, logs: logBuf, logger: logger, mailer: mailer, prefs: preferences, auth: a, out: out}
 }
 
 // do sends a request as the browser (with its cookies) and decodes a JSON

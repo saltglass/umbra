@@ -51,7 +51,7 @@ func hideKnown(s string) string {
 var sensitiveKeys = []string{
 	"password", "passwd", "secret", "token", "apikey", "api_key", "passkey",
 	"privatekey", "private_key", "presharedkey", "preshared_key", "cookie",
-	"authorization", "credential",
+	"authorization", "credential", "ticket",
 }
 
 func sensitiveKey(key string) bool {
@@ -76,6 +76,8 @@ var sensitiveParams = map[string]bool{
 	"apikey": true, "api_key": true, "passkey": true, "token": true, "key": true,
 	"secret": true, "password": true, "pass": true, "auth": true, "authkey": true,
 	"sig": true, "signature": true, "torrent_pass": true, "uid": true,
+	// A desktop app window's sign-in ticket (/desktop/start?ticket=…).
+	"ticket": true,
 }
 
 func redactAttr(a slog.Attr) slog.Attr {
@@ -105,6 +107,9 @@ var (
 	magnetPattern = regexp.MustCompile(`magnet:\?[^\s"'<>]+`)
 	wgKeyPattern  = regexp.MustCompile(`(?i)\b(private\s*key|preshared\s*key)(\s*[=:]\s*)\S+`)
 	bearerPattern = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
+	// A ticket in an address without a scheme, such as the path
+	// /desktop/start?ticket=… (addresses with one go through redactURL).
+	ticketPattern = regexp.MustCompile(`(?i)([?&]ticket=)[^&\s"'<>#]+`)
 	// A path part that looks like a passkey: long, letters and digits.
 	passkeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,}$`)
 )
@@ -119,6 +124,7 @@ func redactText(s string) string {
 	s = urlPattern.ReplaceAllStringFunc(s, redactURL)
 	s = wgKeyPattern.ReplaceAllString(s, "${1}${2}"+Hidden)
 	s = bearerPattern.ReplaceAllString(s, "${1} "+Hidden)
+	s = ticketPattern.ReplaceAllString(s, "${1}"+Hidden)
 	return s
 }
 

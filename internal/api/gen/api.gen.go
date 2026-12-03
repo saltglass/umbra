@@ -680,6 +680,18 @@ type Credentials struct {
 	Username string `json:"username"`
 }
 
+// DesktopTicket defines model for DesktopTicket.
+type DesktopTicket struct {
+	// ExpiresInSeconds How long the ticket can be used for (30).
+	ExpiresInSeconds int `json:"expiresInSeconds"`
+
+	// StartPath Where to send the window, from the server's root (the URL base included), ticket and all.
+	StartPath string `json:"startPath"`
+
+	// Ticket 32 random bytes, URL-safe base64. Good once.
+	Ticket string `json:"ticket"`
+}
+
 // DownloadCheck What a download would send.
 type DownloadCheck struct {
 	// Name The file's name as it will be saved ("Album.zip", "film.mkv").
@@ -1848,6 +1860,9 @@ type OrderVpnsJSONRequestBody OrderVpnsJSONBody
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// CreateDesktopTicket A ticket that signs a desktop app's window in
+	// (POST /auth/desktop-ticket)
+	CreateDesktopTicket(w http.ResponseWriter, r *http.Request)
 	// Login Sign in with username and password
 	// (POST /auth/login)
 	Login(w http.ResponseWriter, r *http.Request)
@@ -2083,6 +2098,12 @@ type ServerInterface interface {
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
 type Unimplemented struct{}
+
+// CreateDesktopTicket A ticket that signs a desktop app's window in
+// (POST /auth/desktop-ticket)
+func (_ Unimplemented) CreateDesktopTicket(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
 
 // Login Sign in with username and password
 // (POST /auth/login)
@@ -2554,6 +2575,20 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// CreateDesktopTicket operation middleware
+func (siw *ServerInterfaceWrapper) CreateDesktopTicket(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateDesktopTicket(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // Login operation middleware
 func (siw *ServerInterfaceWrapper) Login(w http.ResponseWriter, r *http.Request) {
@@ -4326,6 +4361,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/auth/logout", wrapper.Logout)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/auth/desktop-ticket", wrapper.CreateDesktopTicket)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/auth/sso/start", wrapper.SsoStart)

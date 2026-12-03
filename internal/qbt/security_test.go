@@ -30,7 +30,10 @@ import (
 //     unused (TestSessionsEnd);
 //   - the bypass list, and a forged X-Forwarded-For (TestBypassList);
 //   - the native API's launch token, even over loopback
-//     (TestTheLaunchTokenDoesNotOpenIt);
+//     (TestTheLaunchTokenDoesNotOpenIt), and a desktop app window's desktop
+//     session (TestADesktopSessionDoesNotOpenIt);
+//   - the bypass list while a launch token is set
+//     (TestTheBypassListIsIgnoredWithALaunchToken);
 //   - a page on another site (TestAnotherSitesPageIsRefused);
 //   - no answer gives away a secret (TestNoAnswerHoldsASecret).
 
@@ -196,6 +199,51 @@ func TestTheLaunchTokenDoesNotOpenIt(t *testing.T) {
 	}
 	if code, body, _ := e.call(t, "POST", "/auth/login", auth.LaunchTokenHeader, token, "form", "username=x&password="+token); code != 401 {
 		t.Errorf("login with the launch token as the password: %d %q", code, body)
+	}
+}
+
+// A desktop app window's desktop session (the launch owner, by a cookie)
+// is for the native API only: here it is just an unknown cookie.
+func TestADesktopSessionDoesNotOpenIt(t *testing.T) {
+	e := newEnv(t)
+	e.auth.SetLaunchToken("launch-token-0123456789abcdef0123456789")
+	ticket, err := e.auth.NewDesktopTicket()
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktop, err := e.auth.StartDesktopSession(ticket)
+	if err != nil || desktop == "" {
+		t.Fatalf("desktop session: %q %v", desktop, err)
+	}
+	for _, cookie := range []string{auth.SessionCookie + "=" + desktop, SessionCookie + "=" + desktop} {
+		for _, path := range []string{"/app/version", "/torrents/info", "/sync/maindata"} {
+			if code, body, _ := e.call(t, "GET", path, "Cookie", cookie); code != 403 {
+				t.Errorf("%s with %s: %d %q, want 403", path, cookie, code, body)
+			}
+		}
+	}
+}
+
+// A bypass list holding 127.0.0.1 lets nothing in while a launch token is
+// set (an app's private helper), as in the native API; without one it does.
+func TestTheBypassListIsIgnoredWithALaunchToken(t *testing.T) {
+	e := newEnv(t)
+	sec := e.settings.Security()
+	if _, err := e.settings.SaveSecurity(context.Background(), settings.SecurityUpdate{
+		LocalLoginEnabled: true, BypassNetworks: []string{"127.0.0.1/32"}, SessionDays: sec.SessionDays,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := e.call(t, "GET", "/app/version"); code != 200 {
+		t.Fatalf("bypass list, no launch token: %d", code)
+	}
+	e.auth.SetLaunchToken("launch-token-0123456789abcdef0123456789")
+	if code, body, _ := e.call(t, "GET", "/app/version"); code != 403 {
+		t.Errorf("bypass list with a launch token: %d %q, want 403", code, body)
+	}
+	// The app password still works.
+	if code, _, _ := e.call(t, "GET", "/app/version", "Authorization", "Bearer "+sec.AppPassword); code != 200 {
+		t.Errorf("app password with a launch token: %d", code)
 	}
 }
 

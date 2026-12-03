@@ -6,6 +6,7 @@
 //	/ping      healthcheck (also at the root, whatever the URL base)
 //	/api/v1/…  native API (internal/api)
 //	/api/v2/…  qBittorrent's Web API, for apps that drive qBittorrent (internal/qbt)
+//	/desktop/start  signs a desktop app's window in (only with a launch token)
 //	/…         the web UI (single-page app)
 package server
 
@@ -32,6 +33,13 @@ type Options struct {
 	QBT http.Handler
 	// UI serves the web app. Optional.
 	UI http.Handler
+	// CheckHost runs before everything but the request log, on every
+	// request (auth.Service.CheckHost: with a launch token set, a Host
+	// other than this computer's own is refused). Optional.
+	CheckHost func(http.Handler) http.Handler
+	// Desktop serves DesktopPath (api.DesktopStart), given what would
+	// serve that address otherwise (the web UI, or a 404). Optional.
+	Desktop func(next http.Handler) http.Handler
 	// ClientAddr returns a request's real client address for the log
 	// (auth.Service.ClientAddr, which honours trusted proxies). Optional;
 	// without it the connection's address is logged.
@@ -44,12 +52,20 @@ const APIPrefix = "/api/v1"
 // QBTPrefix is where the qBittorrent-compatible API is mounted.
 const QBTPrefix = "/api/v2"
 
+// DesktopPath is where a desktop app's window (umbra-desktop) brings its
+// ticket, below the URL base; outside /api, as the window opens it as a
+// page (api.DesktopStart).
+const DesktopPath = "/desktop/start"
+
 // New returns the root HTTP handler.
 func New(opts Options) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Use(requestLogger(opts.Logger, opts.URLBase+"/ping", opts.ClientAddr))
 	r.Use(securityHeaders)
+	if opts.CheckHost != nil {
+		r.Use(opts.CheckHost)
+	}
 
 	// /ping is always served at the root as well as under the URL base, so
 	// `umbra healthcheck` and container healthchecks work however the URL
@@ -68,6 +84,16 @@ func New(opts Options) http.Handler {
 	}
 	if opts.QBT != nil {
 		app.Mount(QBTPrefix, opts.QBT)
+	}
+	if opts.Desktop != nil {
+		// Registered ahead of the web page's catch-all, which would
+		// otherwise take this address; it hands back to that page itself
+		// when no launch token is set.
+		var otherwise http.Handler = http.HandlerFunc(http.NotFound)
+		if opts.UI != nil {
+			otherwise = opts.UI
+		}
+		app.Handle(DesktopPath, opts.Desktop(otherwise))
 	}
 	if opts.UI != nil {
 		app.Handle("/*", opts.UI)

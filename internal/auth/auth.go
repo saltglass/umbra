@@ -93,6 +93,9 @@ type Service struct {
 	appFailures failureLog
 	// launchToken is UMBRA_LAUNCH_TOKEN, or nil (middleware.go).
 	launchToken atomic.Pointer[[]byte]
+	// desktop holds the tickets and sessions of a desktop app's window
+	// (umbra-desktop), in memory only (desktop.go).
+	desktop desktopState
 }
 
 // New returns a Service.
@@ -204,11 +207,13 @@ func (s *Service) LocalLoginAllowed() bool {
 	return s.settings.Security().LocalLoginEnabled
 }
 
-// Logout ends the session with this token. Unknown tokens are ignored.
+// Logout ends the session with this token, an account's or a desktop
+// session (desktop.go). Unknown tokens are ignored.
 func (s *Service) Logout(ctx context.Context, token string) error {
 	if token == "" {
 		return nil
 	}
+	s.endDesktopSession(token)
 	_, err := s.db.DB.NewDelete().Model((*session)(nil)).Where("token_hash = ?", hashToken(token)).Exec(ctx)
 	return err
 }

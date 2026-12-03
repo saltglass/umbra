@@ -466,14 +466,22 @@ func TestIdentifyLaunchToken(t *testing.T) {
 				}
 			}
 		})
-		t.Run("no token: as before", func(t *testing.T) {
+		t.Run("no token sent: as before, but no bypass list", func(t *testing.T) {
 			if ri := probe(t, f, newReq("203.0.113.9:1")); ri.Identity != nil {
 				t.Errorf("got %+v", ri.Identity)
 			}
-			if ri := probe(t, f, newReq("127.0.0.1:1")); ri.Identity == nil || ri.Identity.Via != ViaBypass {
-				t.Errorf("got %+v", ri)
+			// The bypass list holds 127.0.0.0/8, and still lets nothing
+			// in while a launch token is set (any program on the computer
+			// could use it).
+			if ri := probe(t, f, newReq("127.0.0.1:1")); ri.Identity != nil {
+				t.Errorf("got %+v", ri.Identity)
 			}
 			r := newReq("127.0.0.1:1")
+			r.AddCookie(&http.Cookie{Name: SessionCookie, Value: session})
+			if ri := probe(t, f, r); ri.Identity == nil || ri.Identity.Via != ViaSession {
+				t.Errorf("an account's session: got %+v", ri)
+			}
+			r = newReq("127.0.0.1:1")
 			r.Header.Set("X-Api-Key", apiKey)
 			if ri := probe(t, f, r); ri.Identity == nil || ri.Identity.Via != ViaAPIKey {
 				t.Errorf("got %+v", ri)

@@ -118,9 +118,16 @@ func TestDownloadBackupByIdentity(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// While a launch token is set the bypass list is ignored entirely;
+	// without one it lets in, but not to a backup.
+	if c, code, _ := e.getBackup(t); c != 401 || code != "unauthenticated" {
+		t.Errorf("bypass list with a launch token: %d %s", c, code)
+	}
+	e.auth.SetLaunchToken("")
 	if c, code, _ := e.getBackup(t); c != 403 || code != "account_needed" {
 		t.Errorf("bypass list: %d %s", c, code)
 	}
+	e.auth.SetLaunchToken(launchToken)
 	if c, code, _ := e.getBackup(t, auth.LaunchTokenHeader, launchToken, "X-Forwarded-For", "203.0.113.9"); c != 401 {
 		t.Errorf("launch token forwarded from elsewhere: %d %s", c, code)
 	}

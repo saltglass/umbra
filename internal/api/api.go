@@ -76,6 +76,9 @@ var publicOperations = map[string]bool{
 	// itself for a link.
 	"GET /auth/sso/start":    true,
 	"GET /auth/sso/callback": true,
+	// A desktop app's window: CreateDesktopTicket checks the launch token
+	// itself, so that without one it can answer 404.
+	"POST /auth/desktop-ticket": true,
 }
 
 // Router returns the API handler. Mount it at URLBase + "/api/v1". It

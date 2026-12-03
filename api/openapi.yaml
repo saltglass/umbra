@@ -118,6 +118,38 @@ paths:
         "204":
           description: Signed out. Clears the session cookie.
 
+  /auth/desktop-ticket:
+    post:
+      tags: [auth]
+      operationId: createDesktopTicket
+      summary: A ticket that signs a desktop app's window in
+      description: |
+        Only for the app that started Umbra, with its launch token
+        (UMBRA_LAUNCH_TOKEN) in the X-Umbra-Launch-Token header over
+        loopback; nothing else is accepted, not even a desktop session.
+        The window then opens `startPath` (`/desktop/start?ticket=…`,
+        outside this API), which uses the ticket up and sets a session
+        cookie for the launch owner. A ticket is good once, for 30
+        seconds. Without a launch token this endpoint doesn't exist (404).
+        Marked open because it checks the launch token itself.
+      security: []
+      responses:
+        "200":
+          description: A new ticket.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DesktopTicket" }
+        "403":
+          description: Not sent with the launch token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No launch token is set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /auth/sso/start:
     get:
       tags: [auth]
@@ -1818,6 +1850,20 @@ components:
         ssoEnabled:
           type: boolean
           description: Single sign-on is on; show "Sign in with SSO".
+
+    DesktopTicket:
+      type: object
+      required: [ticket, startPath, expiresInSeconds]
+      properties:
+        ticket:
+          type: string
+          description: 32 random bytes, URL-safe base64. Good once.
+        startPath:
+          type: string
+          description: Where to send the window, from the server's root (the URL base included), ticket and all.
+        expiresInSeconds:
+          type: integer
+          description: How long the ticket can be used for (30).
 
     User:
       type: object

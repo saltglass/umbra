@@ -192,7 +192,8 @@ func (h *helper) addr(t *testing.T) string {
 	return string(b)
 }
 
-// get asks the helper for path, with headers in pairs, decoding JSON.
+// get asks the helper for path, with headers in pairs (Host among them),
+// decoding JSON.
 func (h *helper) get(t *testing.T, path string, out any, headers ...string) int {
 	t.Helper()
 	req, err := http.NewRequest("GET", "http://"+h.addr(t)+path, nil)
@@ -200,6 +201,10 @@ func (h *helper) get(t *testing.T, path string, out any, headers ...string) int 
 		t.Fatal(err)
 	}
 	for i := 0; i+1 < len(headers); i += 2 {
+		if headers[i] == "Host" {
+			req.Host = headers[i+1]
+			continue
+		}
 		req.Header.Set(headers[i], headers[i+1])
 	}
 	resp, err := http.DefaultClient.Do(req)
@@ -266,6 +271,22 @@ func TestServeAsAHelper(t *testing.T) {
 	if c := h.get(t, "/api/v1/"+token, nil, auth.LaunchTokenHeader, token); c != 404 {
 		t.Errorf("unknown address: %d", c)
 	}
+	// Another name for this computer (DNS rebinding) is refused.
+	_, port, _ := net.SplitHostPort(addr)
+	if c := h.get(t, "/ping", nil, "Host", "evil.example:"+port); c != http.StatusMisdirectedRequest {
+		t.Errorf("another Host: %d, want 421", c)
+	}
+	// The window signs in with a ticket; the ticket isn't logged.
+	ticket := h.desktopTicket(t, token)
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := noRedirect.Get("http://" + addr + "/desktop/start?ticket=" + ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || len(resp.Cookies()) != 1 {
+		t.Errorf("desktop start: %d %v", resp.StatusCode, resp.Cookies())
+	}
 
 	_ = stdinW.Close()
 	if code := h.wait(t); code != 0 {
@@ -280,6 +301,29 @@ func TestServeAsAHelper(t *testing.T) {
 	if strings.Contains(log, token) {
 		t.Errorf("the log has the token:\n%s", log)
 	}
+	if !strings.Contains(log, "path=/desktop/start") || strings.Contains(log, ticket) {
+		t.Errorf("the log has the ticket, or no line for it:\n%s", log)
+	}
+}
+
+// desktopTicket asks for a ticket for the app's window, with the token.
+func (h *helper) desktopTicket(t *testing.T, token string) string {
+	t.Helper()
+	req, err := http.NewRequest("POST", "http://"+h.addr(t)+"/api/v1/auth/desktop-ticket", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(auth.LaunchTokenHeader, token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct{ Ticket string }
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || resp.StatusCode != 200 || out.Ticket == "" {
+		t.Fatalf("ticket: %d %v", resp.StatusCode, err)
+	}
+	return out.Ticket
 }
 
 // Without UMBRA_EXIT_WITH_PARENT, stdin is never read: closing it changes

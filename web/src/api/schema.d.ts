@@ -79,6 +79,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/desktop-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A ticket that signs a desktop app's window in
+         * @description Only for the app that started Umbra, with its launch token
+         *     (UMBRA_LAUNCH_TOKEN) in the X-Umbra-Launch-Token header over
+         *     loopback; nothing else is accepted, not even a desktop session.
+         *     The window then opens `startPath` (`/desktop/start?ticket=…`,
+         *     outside this API), which uses the ticket up and sets a session
+         *     cookie for the launch owner. A ticket is good once, for 30
+         *     seconds. Without a launch token this endpoint doesn't exist (404).
+         *     Marked open because it checks the launch token itself.
+         */
+        post: operations["createDesktopTicket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/sso/start": {
         parameters: {
             query?: never;
@@ -1350,6 +1377,14 @@ export interface components {
             /** @description Single sign-on is on; show "Sign in with SSO". */
             ssoEnabled: boolean;
         };
+        DesktopTicket: {
+            /** @description 32 random bytes, URL-safe base64. Good once. */
+            ticket: string;
+            /** @description Where to send the window, from the server's root (the URL base included), ticket and all. */
+            startPath: string;
+            /** @description How long the ticket can be used for (30). */
+            expiresInSeconds: number;
+        };
         User: {
             /** Format: int64 */
             id: number;
@@ -2441,6 +2476,44 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    createDesktopTicket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A new ticket. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesktopTicket"];
+                };
+            };
+            /** @description Not sent with the launch token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No launch token is set. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
         };
     };

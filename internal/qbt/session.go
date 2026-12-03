@@ -184,10 +184,13 @@ func (h *handlers) requireAuth(next http.Handler) http.Handler {
 }
 
 // bypassed says the client's address is in the bypass list (the address
-// as auth.Identify worked it out, trusting only trusted proxies).
+// as auth.Identify worked it out, trusting only trusted proxies). While a
+// launch token is set (an app's private helper) the list is ignored, as in
+// the native API: a list restored from a server's backup would otherwise
+// open this API to every program on the computer.
 func (h *handlers) bypassed(r *http.Request) bool {
 	ip := auth.Info(r.Context()).ClientIP
-	if !ip.IsValid() {
+	if !ip.IsValid() || h.Auth.LaunchTokenSet() {
 		return false
 	}
 	for _, p := range settings.Prefixes(h.Settings.Security().BypassNetworks) {
