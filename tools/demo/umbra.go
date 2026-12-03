@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/saltglass/umbra/internal/api/gen"
+	"github.com/saltglass/umbra/internal/auth"
 )
 
 // umbraClient talks to Umbra's API as the demo account.
@@ -21,9 +22,45 @@ type umbraClient struct {
 	http *http.Client
 }
 
-func newUmbraClient(base string) *umbraClient {
+// newUmbraClient makes a client for the server at base. A non-empty token is
+// sent with every request as Umbra's launch token (see tokenTransport).
+func newUmbraClient(base, token string) *umbraClient {
 	jar, _ := cookiejar.New(nil)
-	return &umbraClient{base: strings.TrimRight(base, "/"), http: &http.Client{Jar: jar, Timeout: 30 * time.Second}}
+	hc := &http.Client{Jar: jar, Timeout: 30 * time.Second}
+	if token != "" {
+		hc.Transport = tokenTransport{token: token, next: http.DefaultTransport}
+	}
+	return &umbraClient{base: strings.TrimRight(base, "/"), http: hc}
+}
+
+// tokenEnv is the environment variable that can carry the launch token, so it
+// needn't show in the process list.
+const tokenEnv = "UMBRA_DEMO_TOKEN" // #nosec G101 -- a variable name, not a credential
+
+// launchToken picks the launch token: the -token flag if it is set,
+// otherwise the UMBRA_DEMO_TOKEN environment variable (looked up with
+// getenv). Empty means no token.
+func launchToken(flagValue string, getenv func(string) string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	return getenv(tokenEnv)
+}
+
+// tokenTransport adds the launch token header to every request that goes
+// through it. Every request the demo makes to Umbra goes through the client's
+// transport, so none can miss the header. The token is never printed or
+// logged.
+type tokenTransport struct {
+	token string
+	next  http.RoundTripper
+}
+
+func (t tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// A RoundTripper must not change the caller's request, so work on a copy.
+	req = req.Clone(req.Context())
+	req.Header.Set(auth.LaunchTokenHeader, t.token)
+	return t.next.RoundTrip(req)
 }
 
 // errStatus is an answer with an unexpected status.

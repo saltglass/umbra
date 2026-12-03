@@ -13,6 +13,14 @@
 // On a fresh data folder it creates the account demo / umbra-demo, sets a
 // queue limit of 4 downloads and adds the categories. Run again on the same
 // folder, it signs in, adds what is missing and seeds as before.
+//
+// It can also drive an Umbra that runs as a desktop app's private helper:
+// that helper listens on 127.0.0.1 on a port of its choosing (pass it with
+// -api) and only lets in requests that carry its launch token. Give the token
+// with -token, or with the UMBRA_DEMO_TOKEN environment variable (the flag
+// wins) so it needn't show in the process list; the demo then sends it in the
+// X-Umbra-Launch-Token header of every request to Umbra. It is never printed
+// or logged.
 package main
 
 import (
@@ -35,6 +43,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 
 	"github.com/saltglass/umbra/internal/api/gen"
+	"github.com/saltglass/umbra/internal/auth"
 	"github.com/saltglass/umbra/tools/internal/swarm"
 )
 
@@ -43,6 +52,7 @@ var demoAccount = gen.Credentials{Username: "demo", Password: "umbra-demo"}
 
 func main() {
 	api := flag.String("api", "http://127.0.0.1:7980", "the dev server's address")
+	token := flag.String("token", "", "launch token for an Umbra run as a desktop app's helper, sent in the "+auth.LaunchTokenHeader+" header of every request (default: the "+tokenEnv+" environment variable, if set)")
 	dir := flag.String("dir", "tmp/demo", "folder for the demo's own files (the read-only folder)")
 	trackerAddr := flag.String("tracker", "127.0.0.1:7981", "where the tracker listens; the torrents name it, so keep it the same between runs")
 	slowKBs := flag.Int64("slow", 1024, "upload limit of the slow seeder, KB/s (shared by the downloading torrents)")
@@ -53,13 +63,13 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil)).With("from", "demo")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, logger, *api, *dir, *trackerAddr, *slowKBs<<10, *leechKBs<<10, *capGB<<30); err != nil && !errors.Is(err, context.Canceled) {
+	if err := run(ctx, logger, *api, launchToken(*token, os.Getenv), *dir, *trackerAddr, *slowKBs<<10, *leechKBs<<10, *capGB<<30); err != nil && !errors.Is(err, context.Canceled) {
 		logger.Error("the demo stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, logger *slog.Logger, api, dir, trackerAddr string, slowRate, leechRate, diskCap int64) error {
+func run(ctx context.Context, logger *slog.Logger, api, token, dir, trackerAddr string, slowRate, leechRate, diskCap int64) error {
 	if host, _, err := net.SplitHostPort(trackerAddr); err != nil || !net.ParseIP(host).IsLoopback() {
 		return fmt.Errorf("the tracker must listen on a loopback address, not %q", trackerAddr)
 	}
@@ -74,10 +84,10 @@ func run(ctx context.Context, logger *slog.Logger, api, dir, trackerAddr string,
 	if err := os.Chmod(readOnly, 0o500); err != nil { //nolint:gosec // a folder needs x to be entered
 		return err
 	}
-	return runSwarm(ctx, logger, api, dir, readOnly, trackerAddr, slowRate, leechRate, diskCap)
+	return runSwarm(ctx, logger, api, token, dir, readOnly, trackerAddr, slowRate, leechRate, diskCap)
 }
 
-func runSwarm(ctx context.Context, logger *slog.Logger, api, dir, readOnly, trackerAddr string, slowRate, leechRate, diskCap int64) error {
+func runSwarm(ctx context.Context, logger *slog.Logger, api, token, dir, readOnly, trackerAddr string, slowRate, leechRate, diskCap int64) error {
 	tr := swarm.NewTracker()
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", trackerAddr)
 	if err != nil {
@@ -128,7 +138,7 @@ func runSwarm(ctx context.Context, logger *slog.Logger, api, dir, readOnly, trac
 		}
 	}
 
-	um := newUmbraClient(api)
+	um := newUmbraClient(api, token)
 	logger.Info("waiting for the dev server", "api", api)
 	if err := um.waitUp(ctx); err != nil {
 		return err
