@@ -112,8 +112,17 @@ func TestSwitchingToTheNextVPNWhenDown(t *testing.T) {
 		t.Errorf("last switch = %+v", sw)
 	}
 	waitHostState(t, r.s.Host, VPNConnected, 15*time.Second)
-	if e := mustEngine(t, r.s.Host); e.Port() != 51002 {
-		t.Errorf("behind B the engine listens on %d, want B's port 51002", e.Port())
+	// The engine is started again behind B in the background, a moment
+	// after the VPN reads connected: wait for it to listen on B's port
+	// (as TestHostListensOnThePortTheVPNForwards does), not just look once.
+	port := 0
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if port = mustEngine(t, r.s.Host).Port(); port == 51002 {
+			break
+		}
+	}
+	if port != 51002 {
+		t.Errorf("behind B the engine listens on %d, want B's port 51002", port)
 	}
 	// B works: it is left in use however long it runs.
 	for range 3 {
