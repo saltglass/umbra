@@ -54,12 +54,19 @@ func newVPNRig(t testing.TB, text string, tune func(*VPNOptions)) *vpnRig {
 		t.Fatal(err)
 	}
 	r := &vpnRig{guard: vpntest.NewGuardBind(), skew: &atomic.Int64{}, wallSkew: &atomic.Int64{}, cfg: cfg}
+	start := time.Now()
 	opts := VPNOptions{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Bind: r.guard,
 		Poll: 100 * time.Millisecond, NudgeEvery: time.Second,
 		Now: func() time.Time { return time.Now().Add(time.Duration(r.skew.Load())) },
+		// The calendar runs on the awake clock too, from the real date at
+		// the start: only the sleeps a test acts out (wallSkew) may move it
+		// on further. Read from the computer's own calendar, a real sleep
+		// of the machine running the tests (a Mac with its lid closed naps
+		// every half a minute) looked like a wake to the VPN, which then
+		// reconnected in the middle of a test (2026-12-17).
 		Wall: func() time.Time {
-			return time.Now().Round(0).Add(time.Duration(r.skew.Load() + r.wallSkew.Load()))
+			return start.Round(0).Add(time.Since(start) + time.Duration(r.skew.Load()+r.wallSkew.Load()))
 		},
 	}
 	if tune != nil {

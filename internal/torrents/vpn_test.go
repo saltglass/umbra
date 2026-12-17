@@ -108,12 +108,19 @@ func (w *vpnWorld) config() string { return w.server.ConfigText(w.keys, "") }
 func (w *vpnWorld) host(t *testing.T, data string, nw *testNet) *Host {
 	t.Helper()
 	h := newHost(t, data, nw)
+	start := time.Now()
 	h.tuneVPN = func(o *engine.VPNOptions) {
 		o.Bind = w.guard
 		o.Poll, o.NudgeEvery = 100*time.Millisecond, time.Second
 		o.Logger = slog.New(slog.DiscardHandler)
 		o.Now = w.vpnTime.Now
-		o.Wall = func() time.Time { return w.vpnTime.Now().Round(0).Add(time.Duration(w.slept.Load())) }
+		// The calendar runs on the awake clock from the real date at the
+		// start, so only the sleeps a test acts out (slept) move it on, not
+		// real sleeps of the machine running the tests (see newVPNRig in
+		// the engine's tests).
+		o.Wall = func() time.Time {
+			return start.Round(0).Add(w.vpnTime.Now().Sub(start) + time.Duration(w.slept.Load()))
+		}
 	}
 	h.traceDirect = w.direct.URL + "/cdn-cgi/trace"
 	h.traceTunnel = "http://" + vpntest.ServerIP + "/cdn-cgi/trace"
