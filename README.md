@@ -12,8 +12,8 @@
 > never be as robust as QBitTorrent or Deluge, etc. With that said, I do hope
 > you try it out and like it.
 >
-> As for going forward, it will continue to receive security updates, and if
-> there's a new feature I would like, I'll add it.
+> As for going forward, it will continue to receive security and dependency
+> updates, and if there's a new feature I would like, I'll add it.
 
 A self-hosted BitTorrent client with a web interface, and a drop-in
 replacement for qBittorrent.
