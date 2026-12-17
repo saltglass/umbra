@@ -21,8 +21,6 @@ RUN mkdir -p /src/internal/ui && npm run build
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
-# go.mod points anacrolix/torrent at the patched copy here.
-COPY third_party ./third_party
 RUN go mod download
 COPY . .
 COPY --from=web /src/internal/ui/dist ./internal/ui/dist

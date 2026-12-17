@@ -184,8 +184,8 @@ func TestTorrentsShareTheDownloadLimit(t *testing.T) {
 }
 
 // A torrent's own limit holds it back with no global limit. (That a torrent
-// without one isn't slowed is the anacrolix patch's own test,
-// TestTorrentDownloadRateLimiter.)
+// without one isn't slowed is anacrolix's own test,
+// TestTorrentDownloadRateLimiter, which Umbra wrote.)
 func TestATorrentsOwnDownloadLimit(t *testing.T) {
 	c := makeContent(t, "Own.Slow.2020", contentOpts{big: 2 << 20})
 	s := startSeeder(t, seederOpts{}, c)

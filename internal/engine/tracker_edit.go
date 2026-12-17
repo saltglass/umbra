@@ -11,9 +11,9 @@ import (
 )
 
 // Editing a torrent's trackers, and asking them again now, from the Trackers
-// tab. Both work in place on a loaded torrent, thanks to the patched
-// anacrolix (third_party/anacrolix-torrent): ModifyTrackers stops the
-// removed trackers and starts the new ones, and Reannounce asks them all.
+// tab. Both work in place on a loaded torrent: anacrolix's ModifyTrackers
+// stops the removed trackers and starts the new ones, and Reannounce asks
+// them all (both since v1.64.0; Umbra carried them as patches until then).
 
 // ErrBadTracker is for an address that isn't an http://, https:// or udp://
 // tracker.

@@ -37,9 +37,9 @@ func trackerContent(t *testing.T, tr *stubTracker, name string, big int) *conten
 
 // The fix, pinned: unpatched anacrolix/torrent 1.61 never gives a torrent that
 // was dropped from a client and added to it again the peers its tracker
-// returns (the answers went to the dropped torrent). Umbra builds against a
-// patched copy (third_party/anacrolix-torrent, PATCHES.md) that fixes it. If
-// this test fails, the patch was lost, probably in an upgrade. The engine
+// returns (the answers went to the dropped torrent). Umbra carried a patch
+// for it until upstream fixed it (#1081, in v1.64.0). If this test fails,
+// an anacrolix upgrade brought the bug back. The engine
 // still keeps its own workaround (stopRunning, parkRunning, reconcile).
 func TestAnacrolixGivesAReAddedTorrentItsTrackerPeers(t *testing.T) {
 	// The seeder and the tracker are made first: the tracker has to know the
@@ -83,7 +83,7 @@ func TestAnacrolixGivesAReAddedTorrentItsTrackerPeers(t *testing.T) {
 		t.Fatal("control: the first add got no peers from the tracker either")
 	}
 	if n := peersAfter(10 * time.Second); n == 0 {
-		t.Fatal("a re-added torrent got no peers from its tracker: is third_party/anacrolix-torrent's patch still in place?")
+		t.Fatal("a re-added torrent got no peers from its tracker: did an anacrolix upgrade bring the bug back?")
 	}
 }
 

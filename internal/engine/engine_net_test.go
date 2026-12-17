@@ -471,7 +471,7 @@ func TestSetFolderMovesTheFilesAndKeepsTheRest(t *testing.T) {
 }
 
 func TestVersion(t *testing.T) {
-	if v := Version(); v != "anacrolix/torrent "+anacrolixBase+"+umbra" {
+	if v := Version(); !strings.HasPrefix(v, "anacrolix/torrent v1.") {
 		t.Errorf("Version() = %q", v)
 	}
 }

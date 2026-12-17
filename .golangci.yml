@@ -34,8 +34,3 @@ formatters:
     goimports:
       local-prefixes:
         - github.com/saltglass/umbra
-  exclusions:
-    paths:
-      # The patched anacrolix copy keeps upstream's formatting, so its
-      # diff (umbra.patch) stays only our changes.
-      - third_party/

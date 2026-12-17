@@ -484,24 +484,14 @@ func (e *Engine) Config() Config {
 
 func (e *Engine) settings() Config { return e.Config() }
 
-// anacrolixBase is the upstream release that Umbra's patched copy of
-// anacrolix/torrent is based on (third_party/anacrolix-torrent/PATCHES.md).
-const anacrolixBase = "v1.61.0"
-
 // Version says which BitTorrent library the engine runs on, such as
-// "anacrolix/torrent v1.61.0+umbra" (the "+umbra" is Umbra's patched copy).
+// "anacrolix/torrent v1.66.2": the version go.mod requires.
 func Version() string {
 	v := "unknown version"
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		for _, d := range bi.Deps {
-			if d.Path != "github.com/anacrolix/torrent" {
-				continue
-			}
-			v = d.Version
-			if d.Replace != nil {
-				// Umbra's patched copy (third_party/anacrolix-torrent), which
-				// Go reports as "(devel)" or with no version.
-				v = anacrolixBase + "+umbra"
+			if d.Path == "github.com/anacrolix/torrent" {
+				v = d.Version
 			}
 		}
 	}

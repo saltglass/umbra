@@ -118,8 +118,6 @@ demo-reset:
 # Run all Go and frontend tests
 test: web-deps
     go test -race ./...
-    cd third_party/anacrolix-torrent && go test -race . -run 'TestTrackerPeersReachTorrentReAddedAfterDrop|TestModifyTrackersStopsRemovedAndStartsNew|TestReannounce|TestDroppingATorrentDoesNotStallOtherAnnounces|TestReAddAfterTheDroppedTorrentWasCollected|TestTorrentDownloadRateLimiter|TestTorrentUploadRateLimiter|TestALatePieceCheckOfADroppedTorrentDoesNotPanic|TestDisallowingDataDownloadKeepsPendingPiecesAndRequestOrderInAgreement' -count=1
-    cd third_party/anacrolix-torrent && go test -race ./storage -run 'TestAPieceWithAnEmptyFileInsideIt|TestClosingATorrentLetsGoOfItsFiles' -count=1
     cd web && npm test
 
 # Lint everything; must be clean before every commit

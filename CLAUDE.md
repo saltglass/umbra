@@ -518,18 +518,16 @@ spoofed headers. Never weaken auth to make something work.
 
 ## Gotchas
 
-- **Umbra builds against a patched anacrolix/torrent, upstream's master
-  at `86c739b7`** (2026-11-25, after v1.63.0; `third_party/anacrolix-torrent`,
-  see its `PATCHES.md` and docs/anacrolix-upgrade-plan.md). Three changes
-  are still ours: `ModifyTrackers` works for regular trackers,
-  `Reannounce()` exists, and each torrent can have rate limiters of its
-  own. Upstream has fixed the other eight we carried on v1.61.0 (their
-  tests stay). Offered upstream 2026-11-25 (Dan): #1275 (`ModifyTrackers`,
-  merged 2026-11-26, after `86c739b7`), #1276 (`Reannounce`), and #1288
-  (rate limiters, 2026-11-28, which upstream asked for on issue #1277).
-  Upgrading anacrolix means re-applying `umbra.patch` and running its
-  tests, and setting the version in go.mod's `require` too (peers and
-  trackers see it); drop a change once upstream has it. Move to v1.64.0 when it's out.
+- **Umbra builds against plain anacrolix/torrent v1.66.2** (since
+  2026-12-17, docs/anacrolix-1.66-plan.md). Until then it carried a
+  patched copy in `third_party/` (docs/anacrolix-upgrade-plan.md); its
+  last three changes are upstream now, Umbra's own pull requests:
+  #1275 (`ModifyTrackers` for regular trackers), #1276 (`Reannounce()`)
+  and #1288 (`Torrent.SetRateLimiters`). The copy's tests that upstream
+  doesn't have passed against v1.66.2 (10 runs each, race detector) and
+  are kept in git history (`git show f7d1e86:third_party/anacrolix-torrent/`).
+  v1.64.0 split anacrolix's client lock into several: if the engine ever
+  deadlocks or races, look there first.
 - **No tracker is asked more than once a minute** (anacrolix since
   v1.62.0), whatever it asks for. Tests can't wait for regular announces:
   ask with `Reannounce`, or use a tracker that refuses (retried after
@@ -537,7 +535,7 @@ spoofed headers. Never weaken auth to make something work.
   and dials them when it runs again (`parkRunning`): anacrolix forgets a
   peer once its connection closes.
 - **Speed limits are shared per torrent** (`engine/share.go`, M4): each
-  running torrent has its own limiters (the anacrolix patch's change 7),
+  running torrent has its own limiters (`Torrent.SetRateLimiters`),
   and each beat the engine shares the global limits out between them; the
   client's own limiters stay unlimited (a client-wide one in debt stops
   every torrent opening connections). A torrent's limiter is never

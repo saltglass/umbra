@@ -11,9 +11,9 @@ import (
 //
 // anacrolix draws every connection's data from one limiter for the whole
 // client, so a torrent with fast peers could take nearly all of a limit
-// for many seconds while another crawled. Umbra's patched anacrolix also
-// checks a limiter per torrent (third_party/anacrolix-torrent,
-// torrent_rate.go), and each beat the engine shares the global limit out
+// for many seconds while another crawled. anacrolix also checks a limiter
+// per torrent (Torrent.SetRateLimiters, since v1.64.0; Umbra wrote it and
+// carried it as a patch until then), and each beat the engine shares the global limit out
 // between the torrents that want it:
 //
 //   - a torrent that used clearly less than its part last beat, and has
