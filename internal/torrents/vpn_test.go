@@ -327,6 +327,13 @@ func TestHostHoldsTheClientWhenTheVPNGoesAway(t *testing.T) {
 	if st.State != VPNDown || !strings.Contains(st.Message, "isn't connected") {
 		t.Errorf("status = %+v", st)
 	}
+	// The tunnel's connections are closed and new ones refused before the
+	// state reads down; the engine parks its torrents on its next beat, a
+	// moment later (an instant check failed 1 in 50, 2026-12-17).
+	deadline := time.Now().Add(5 * time.Second)
+	for len(runningTorrents(c)) != 0 && time.Now().Before(deadline) {
+		time.Sleep(25 * time.Millisecond)
+	}
 	if n := len(runningTorrents(c)); n != 0 {
 		t.Errorf("%d torrents run with the VPN down", n)
 	}
@@ -337,7 +344,7 @@ func TestHostHoldsTheClientWhenTheVPNGoesAway(t *testing.T) {
 	}
 	w.server.Start()
 	waitHostState(t, h, VPNConnected, 30*time.Second)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(5 * time.Second)
 	for len(runningTorrents(c)) != 1 && time.Now().Before(deadline) {
 		time.Sleep(25 * time.Millisecond)
 	}
