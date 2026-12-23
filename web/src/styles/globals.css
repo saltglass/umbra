@@ -115,3 +115,11 @@
     border-color: var(--border);
   }
 }
+
+/* The desktop app's window (platform/window.ts): scrolling past the end of
+   the page doesn't bounce it, or go back a page, as in a browser. */
+.app-window,
+.app-window body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}

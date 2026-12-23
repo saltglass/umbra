@@ -1,5 +1,6 @@
 import type { AuthState } from "@/api/client";
 import { type Shell, tauriShell } from "./shell";
+import { behaveLikeAnApp } from "./window";
 
 /**
  * Where the page is running: a browser, or the window of a desktop app
@@ -39,6 +40,7 @@ const desktop: Platform = {
 };
 
 let current = browser;
+let undo: (() => void) | undefined;
 
 export const platform = (): Platform => current;
 
@@ -48,10 +50,14 @@ export const platform = (): Platform => current;
  * not turn into a browser's with a sign-in form nobody has a password for.
  */
 export function choosePlatform(state: AuthState) {
-  if (state.authenticated && state.via === "launch") current = desktop;
+  if (current === desktop || !state.authenticated || state.via !== "launch") return;
+  current = desktop;
+  undo = behaveLikeAnApp();
 }
 
 /** For tests: back to a page that has just opened. */
 export function resetPlatform() {
   current = browser;
+  undo?.();
+  undo = undefined;
 }

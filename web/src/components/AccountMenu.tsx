@@ -42,7 +42,7 @@ export function AccountMenu() {
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={signIn ? "Account menu" : "Theme"}
-        className="inline-flex size-[30px] cursor-pointer items-center justify-center rounded-full border border-border-2 bg-raised text-xs font-semibold text-fg-2"
+        className="inline-flex size-[30px] flex-none cursor-pointer items-center justify-center rounded-full border border-border-2 bg-raised text-xs font-semibold text-fg-2"
       >
         {initial}
       </DropdownMenuTrigger>

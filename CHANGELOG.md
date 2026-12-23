@@ -11,7 +11,12 @@ What changed in each version of Umbra, newest first.
   shown there: the app signs itself in. Folder boxes get a "Browse"
   button with the system's own window, "Show in folder" takes the place of
   "Save to this computer", and Create torrent shares any file or folder on
-  the computer from where it is. Nothing changes in a browser.
+  the computer from where it is. The browser's right-click menu (except in
+  text boxes) and its reload, print and back shortcuts are off. Nothing
+  changes in a browser.
+- **Fixed: the top bar in a narrow window.** Speeds wrapped onto two lines
+  and buttons were squashed below about 1000 pixels. Now the filter box
+  gives way, then the VPN's address, then the name beside the logo.
 - **New in the API:** `GET /torrents/{hash}/location` says where a torrent,
   or one file of it, is on disk.
 - **For the desktop app: signing its window in.** Umbra run as a helper
