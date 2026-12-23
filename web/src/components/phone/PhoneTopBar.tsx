@@ -15,6 +15,7 @@ import { useVersion } from "@/hooks/system";
 import { useSlowMode } from "@/hooks/torrents";
 import type { Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { platform } from "@/platform";
 
 /**
  * The phone's top bar (umbra.css .ptop): ☰, which opens the menu from the
@@ -126,28 +127,32 @@ function PhoneMenu({ transfer, onClose }: { transfer?: Transfer; onClose: () => 
           ))}
         </div>
       </fieldset>
-      <span className="flex-1" />
-      <div className="px-3 pb-1 text-xs text-fg-3">
-        {name ? (
-          <>
-            Signed in as <span className="font-semibold text-fg-2">{name}</span>
-          </>
-        ) : (
-          "Signed in without an account"
-        )}
-      </div>
-      <Button
-        variant="ghost"
-        className="h-11 justify-start gap-3 px-3 [&_svg]:!size-[18px]"
-        onClick={() =>
-          logout.mutate(undefined, {
-            onSuccess: () => navigate({ to: "/login", search: { redirect: undefined } }),
-          })
-        }
-      >
-        <LogOut aria-hidden="true" />
-        Sign out
-      </Button>
+      {platform().signIn && (
+        <>
+          <span className="flex-1" />
+          <div className="px-3 pb-1 text-xs text-fg-3">
+            {name ? (
+              <>
+                Signed in as <span className="font-semibold text-fg-2">{name}</span>
+              </>
+            ) : (
+              "Signed in without an account"
+            )}
+          </div>
+          <Button
+            variant="ghost"
+            className="h-11 justify-start gap-3 px-3 [&_svg]:!size-[18px]"
+            onClick={() =>
+              logout.mutate(undefined, {
+                onSuccess: () => navigate({ to: "/login", search: { redirect: undefined } }),
+              })
+            }
+          >
+            <LogOut aria-hidden="true" />
+            Sign out
+          </Button>
+        </>
+      )}
     </>
   );
 }

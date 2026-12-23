@@ -76,7 +76,8 @@ See PLAN.md for the milestone order. In short:
   separate projects: `umbra-macos` (a native Mac interface) and
   `umbra-desktop` (Windows and Linux: a Tauri shell showing this web
   page). Both run this server as a helper process. The *desktop mode* of
-  the web page will live here (umbra-desktop M1); the shells don't.
+  the web page lives here (`web/src/platform/`: what differs in the app's
+  window; umbra-desktop M1, in progress); the shells don't.
 
 ## Stack
 

@@ -9,8 +9,10 @@ import {
   type RouterHistory,
   redirect,
 } from "@tanstack/react-router";
+import { FirstLaunchGate } from "@/components/shell/FirstLaunch";
 import { Toaster } from "@/components/ui/toaster";
 import { authStateQuery } from "@/hooks/auth";
+import { vpnQuery } from "@/hooks/torrents";
 import { urlBase } from "@/lib/utils";
 import { BackupPage } from "@/pages/BackupPage";
 import { LoginPage } from "@/pages/LoginPage";
@@ -24,6 +26,7 @@ import { SettingsLayout } from "@/pages/settings/SettingsLayout";
 import { SpeedPage } from "@/pages/settings/SpeedPage";
 import { VpnPage } from "@/pages/settings/VpnPage";
 import { TorrentsPage, validateTorrentsSearch } from "@/pages/TorrentsPage";
+import { choosePlatform, platform } from "@/platform";
 
 type Context = { queryClient: QueryClient };
 
@@ -60,8 +63,18 @@ const appRoute = createRoute({
     if (!state.authenticated) {
       throw redirect({ to: "/login", search: { redirect: location.href } });
     }
+    choosePlatform(state);
+    if (platform().firstLaunch) {
+      // So the first launch's question doesn't flash up after the page. If it
+      // can't be fetched, the page opens anyway and its feed decides.
+      await context.queryClient.ensureQueryData(vpnQuery).catch(() => undefined);
+    }
   },
-  component: Outlet,
+  component: () => (
+    <FirstLaunchGate>
+      <Outlet />
+    </FirstLaunchGate>
+  ),
 });
 
 const indexRoute = createRoute({
@@ -94,6 +107,9 @@ const securityRoute = createRoute({
     sso: typeof s.sso === "string" ? s.sso : undefined,
     detail: typeof s.detail === "string" ? s.detail : undefined,
   }),
+  beforeLoad: () => {
+    if (!platform().signIn) throw redirect({ to: "/settings/downloads" });
+  },
   component: SecurityPage,
 });
 const settingsRoutes = [

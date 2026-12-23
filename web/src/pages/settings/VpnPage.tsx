@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { api, RequestError, unwrap } from "@/api/client";
 import type { components } from "@/api/schema";
 import { NumberBox, Row, Section, SettingsPage, useIds } from "@/components/settings/parts";
+import { useStartWithoutVpn, VpnUpload } from "@/components/settings/VpnSetup";
 import { Badge, Dot } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -67,30 +68,12 @@ export function VpnPage() {
   const { data: vpn } = useQuery({ ...vpnQuery, refetchInterval: 10_000 });
   const [removing, setRemoving] = useState<Saved>();
   const [editing, setEditing] = useState<Saved>();
-  const [uploadError, setUploadError] = useState<string>();
-  const fileRef = useRef<HTMLInputElement>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: vpnQuery.queryKey });
 
   const check = useMutation({
     mutationFn: () => unwrap(api.GET("/vpn", { params: { query: { refresh: true } } })),
     onSuccess: (v) => qc.setQueryData(vpnQuery.queryKey, v),
     onError: (err) => toast.error(errorText(err)),
-  });
-  const upload = useMutation({
-    mutationFn: (config: string) => unwrap(api.POST("/vpn/configs", { body: { config } })),
-    onSuccess: (added) => {
-      setUploadError(undefined);
-      toast.success(
-        added.inUse
-          ? "VPN config saved; connecting"
-          : `Saved ${added.name}. “Use this one” switches to it.`,
-      );
-      void refresh();
-    },
-    onError: (err) =>
-      setUploadError(
-        err instanceof RequestError ? (err.fields.config ?? err.message) : errorText(err),
-      ),
   });
   const remove = useMutation({
     mutationFn: (p: Saved) =>
@@ -126,18 +109,7 @@ export function VpnPage() {
     if (moved) ids.splice(i + by, 0, moved);
     order.mutate(ids);
   };
-  const startWithout = useMutation({
-    mutationFn: () => unwrap(api.POST("/vpn/start-without")),
-    onSuccess: () => {
-      toast.success("Started without a VPN: peers now see your own address");
-      void refresh();
-    },
-    onError: (err) => toast.error(errorText(err)),
-  });
-  const readFile = async (f: File | undefined) => {
-    if (!f) return;
-    upload.mutate(await f.text());
-  };
+  const startWithout = useStartWithoutVpn();
 
   const state = vpn?.state ?? "none";
   const look =
@@ -289,39 +261,7 @@ export function VpnPage() {
           </div>
         ))}
         <div className={cn("px-[18px] pb-4", saved.length > 0 && "border-t border-border pt-4")}>
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              void readFile(e.dataTransfer.files[0]);
-            }}
-            className="flex h-[74px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-md border-[1.5px] border-dashed border-border-2 bg-panel-2 text-fg-2"
-          >
-            <Upload className="size-5" aria-hidden="true" />
-            <span>
-              {saved.length
-                ? "Drop another .conf here to save it, or "
-                : "Drop your .conf here, or "}
-              <span className="font-[550] text-accent-text">choose a file</span>
-            </span>
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".conf,text/plain"
-            hidden
-            onChange={(e) => {
-              void readFile(e.target.files?.[0]);
-              e.target.value = "";
-            }}
-          />
-          {uploadError && (
-            <p role="alert" className="mt-2 mb-0 text-[12.5px] text-bad">
-              {uploadError}
-            </p>
-          )}
+          <VpnUpload another={saved.length > 0} />
         </div>
       </Section>
 

@@ -22,12 +22,13 @@ import { Dot } from "@/components/ui/badge";
 import { useFeed } from "@/hooks/feed";
 import { useIsPhone } from "@/hooks/phone";
 import { usePreferences } from "@/hooks/preferences";
+import { platform } from "@/platform";
 
 /**
  * Settings and System → Logs (the design's Settings artboard): the top bar,
  * the pages' menu on the left (umbra.css .snav), the page on the right.
  */
-const pages: { to: string; label: string; icon: LucideIcon }[] = [
+const allPages: { to: string; label: string; icon: LucideIcon }[] = [
   { to: "/settings/downloads", label: "Downloads", icon: ArrowDown },
   { to: "/settings/speed", label: "Speed", icon: Gauge },
   { to: "/settings/queue", label: "Queue", icon: ListOrdered },
@@ -53,6 +54,7 @@ export function SettingsLayout() {
   const navigate = useNavigate();
   const searchRef = useRef<HTMLInputElement>(null);
   const phone = useIsPhone();
+  const pages = allPages.filter((p) => p.to !== "/settings/security" || platform().signIn);
   return (
     <div className="flex h-full flex-col">
       {phone ? (

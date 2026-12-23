@@ -1,8 +1,12 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
+import { resetPlatform } from "@/platform";
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  resetPlatform();
+});
 
 // findBy… waits up to 5 s instead of 1 s. The CI runner is a busy VM on a
 // slow disk, where the first page a test file opens (its route is loaded

@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authStateQuery } from "@/hooks/auth";
 import { urlBase } from "@/lib/utils";
+import { platform } from "@/platform";
 
 /** What the provider's answer (?sso=) means, in words, when sign-in failed. */
 const ssoProblem: Record<string, string> = {
@@ -27,6 +28,25 @@ const ssoProblem: Record<string, string> = {
  * provider and back; with password sign-in turned off, it is the only way.
  */
 export function LoginPage() {
+  return platform().signIn ? <SignIn /> : <Restarting />;
+}
+
+/**
+ * In the desktop app: its session ends only when Umbra stops, and the app
+ * then starts Umbra again and signs this window in itself.
+ */
+function Restarting() {
+  return (
+    <main className="flex h-full flex-col items-center justify-center gap-4 px-4 text-center">
+      <Logo size={36} />
+      <p role="status" className="m-0 text-fg-2">
+        Umbra is restarting…
+      </p>
+    </main>
+  );
+}
+
+function SignIn() {
   const { data: state, isPending } = useQuery(authStateQuery);
   const { redirect, sso: ssoResult, detail } = useSearch({ from: "/login" });
   const navigate = useNavigate();

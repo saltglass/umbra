@@ -4,6 +4,11 @@ What changed in each version of Umbra, newest first.
 
 ## Unreleased
 
+- **For the desktop app: its own version of the page.** In
+  umbra-desktop's window, a new install first asks for a VPN config or
+  "Start without VPN" (or lets you look around, with every torrent still
+  held). Settings → Security, "Sign out" and the sign-in page aren't
+  shown there: the app signs itself in. Nothing changes in a browser.
 - **For the desktop app: signing its window in.** Umbra run as a helper
   by umbra-desktop (Windows and Linux; in development) can now sign the
   app's window in without an account. With `UMBRA_LAUNCH_TOKEN` set, the
