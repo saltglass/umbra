@@ -155,6 +155,9 @@ func TestSetupSignInAndOut(t *testing.T) {
 	if c := e.do(t, "GET", "/system/status", "", &status); c != 200 || status["version"] != "test" {
 		t.Errorf("status after setup: %d %v", c, status)
 	}
+	if _, there := status["loopbackOnly"]; there {
+		t.Errorf("loopbackOnly sent by an Umbra that isn't kept on this computer: %v", status)
+	}
 	if c := e.do(t, "POST", "/auth/logout", "", nil); c != 204 {
 		t.Errorf("logout: %d", c)
 	}

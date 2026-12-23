@@ -237,7 +237,8 @@ Built so far:
   only in development; never the VPN) and the watcher that decides what
   to tell, once each (`watch.go`)
 - `tools/demo/`: `just demo`'s catalogue and leecher (`-token` or
-  `UMBRA_DEMO_TOKEN` lets it drive an app's helper); its tracker,
+  `UMBRA_DEMO_TOKEN` lets it drive an app's helper; it starts one held for
+  a VPN without it, only if Umbra reports `loopbackOnly`); its tracker,
   seeders and made-up torrents (all zeros, so nothing is stored to seed
   them) are in `tools/internal/swarm/`, shared with the dev stack
 - `tools/stack/`, `dev/stack/`: the dev stack: its swarm (test-pattern

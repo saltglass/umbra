@@ -1187,8 +1187,11 @@ type StartUpload struct {
 
 // SystemStatus defines model for SystemStatus.
 type SystemStatus struct {
-	StartedAt time.Time `json:"startedAt"`
-	Version   string    `json:"version"`
+	// LoopbackOnly Umbra reaches nothing beyond 127.0.0.1 (UMBRA_LOOPBACK_ONLY, for
+	// development). Sent only when true.
+	LoopbackOnly *bool     `json:"loopbackOnly,omitempty"`
+	StartedAt    time.Time `json:"startedAt"`
+	Version      string    `json:"version"`
 }
 
 // Torrent One row of the torrent list. Speeds in bytes per second, sizes in bytes.

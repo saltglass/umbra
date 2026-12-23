@@ -257,6 +257,12 @@ func TestServeAsAHelper(t *testing.T) {
 	if c := h.get(t, "/api/v1/auth/state", &st, auth.LaunchTokenHeader, token); c != 200 || st["via"] != "launch" || st["setupRequired"] != false {
 		t.Errorf("with the token: %d %v", c, st)
 	}
+	// startHelper keeps it on this computer, and it says so (the demo
+	// starts it without a VPN only then).
+	st = nil
+	if c := h.get(t, "/api/v1/system/status", &st, auth.LaunchTokenHeader, token); c != 200 || st["loopbackOnly"] != true {
+		t.Errorf("system status: %d %v, want loopbackOnly", c, st)
+	}
 	st = nil
 	if c := h.get(t, "/api/v1/auth/state", &st); c != 200 || st["authenticated"] != false || st["setupRequired"] != true {
 		t.Errorf("without it: %d %v", c, st)

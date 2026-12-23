@@ -23,6 +23,10 @@ What changed in each version of Umbra, newest first.
   its helper. `just build-desktop <os> <arch>` builds the helper for
   macOS (Apple silicon), Windows or Linux (`just build-mac` stays), and
   `just test-windows` checks that Umbra and its tests compile for Windows.
+  The demo also chooses "Start without VPN" by itself when Umbra is held
+  for want of one, but only if Umbra is kept on this computer
+  (`UMBRA_LOOPBACK_ONLY`), which `GET /api/v1/system/status` now says
+  (`loopbackOnly`, sent only when true).
 - **A newer torrent library.** Umbra's engine, anacrolix/torrent, moves
   from v1.61.0 to its development version of 2026-11-25 (commit
   `86c739b7`, after v1.63.0). It fixes crashes and resource exhaustion that

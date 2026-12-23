@@ -131,3 +131,30 @@ func (c *umbraClient) signIn(ctx context.Context, creds gen.Credentials) (create
 		return false, err
 	}
 }
+
+// releaseHold chooses "Start without VPN" if Umbra is holding its torrents
+// because no VPN is saved. It does so only when Umbra itself says it reaches
+// nothing beyond this computer; any other Umbra stays held, whatever the demo
+// was told. A saved VPN that can't be used is left alone too. released says
+// whether it let the torrents go.
+func (c *umbraClient) releaseHold(ctx context.Context) (released bool, err error) {
+	var sys gen.SystemStatus
+	if err := c.call(ctx, http.MethodGet, "/api/v1/system/status", nil, &sys); err != nil {
+		return false, err
+	}
+	if sys.LoopbackOnly == nil || !*sys.LoopbackOnly {
+		return false, nil
+	}
+	var vpn gen.VpnStatus
+	if err := c.call(ctx, http.MethodGet, "/api/v1/vpn", nil, &vpn); err != nil {
+		return false, err
+	}
+	if vpn.State != gen.VpnStateHeld || vpn.HeldReason == nil ||
+		(*vpn.HeldReason != gen.NoVpnYet && *vpn.HeldReason != gen.VpnRemoved) {
+		return false, nil
+	}
+	if err := c.call(ctx, http.MethodPost, "/api/v1/vpn/start-without", nil, nil); err != nil {
+		return false, err
+	}
+	return true, nil
+}

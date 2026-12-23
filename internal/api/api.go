@@ -49,7 +49,9 @@ type Deps struct {
 	DataDir   string
 	URLBase   string
 	StartedAt time.Time
-	Version   string
+	// LoopbackOnly: UMBRA_LOOPBACK_ONLY is set; the system status says so.
+	LoopbackOnly bool
+	Version      string
 }
 
 // Mailer sends one email (notify.Mailer).

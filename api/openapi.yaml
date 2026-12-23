@@ -2405,6 +2405,11 @@ components:
       properties:
         version: { type: string }
         startedAt: { type: string, format: date-time }
+        loopbackOnly:
+          type: boolean
+          description: |
+            Umbra reaches nothing beyond 127.0.0.1 (UMBRA_LOOPBACK_ONLY, for
+            development). Sent only when true.
 
     TorrentState:
       type: string

@@ -1734,6 +1734,11 @@ export interface components {
             version: string;
             /** Format: date-time */
             startedAt: string;
+            /**
+             * @description Umbra reaches nothing beyond 127.0.0.1 (UMBRA_LOOPBACK_ONLY, for
+             *     development). Sent only when true.
+             */
+            loopbackOnly?: boolean;
         };
         /**
          * @description What the list's Status column shows. `waitingForVpn` is a torrent

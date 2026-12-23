@@ -15,9 +15,14 @@ import (
 	"github.com/saltglass/umbra/internal/validation"
 )
 
-// GetSystemStatus reports the version and when Umbra started.
+// GetSystemStatus reports the version, when Umbra started and, in
+// development, that it is kept on this computer.
 func (h *Handlers) GetSystemStatus(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, gen.SystemStatus{Version: h.Version, StartedAt: h.StartedAt.UTC()})
+	st := gen.SystemStatus{Version: h.Version, StartedAt: h.StartedAt.UTC()}
+	if h.LoopbackOnly {
+		st.LoopbackOnly = &h.LoopbackOnly
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
 // GetEvents streams live updates.

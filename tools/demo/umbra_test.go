@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,5 +122,46 @@ func TestLaunchTokenFlagBeatsEnvironment(t *testing.T) {
 		if got := launchToken(c.flag, c.getenv); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// The demo starts Umbra without a VPN only when Umbra says it is kept on
+// this computer, and only when nothing but the missing VPN holds it.
+func TestReleaseHoldOnlyWhenKeptOnThisComputer(t *testing.T) {
+	const local, notLocal = `{"version":"x","startedAt":"2026-01-01T00:00:00Z","loopbackOnly":true}`, `{"version":"x","startedAt":"2026-01-01T00:00:00Z"}`
+	for _, tc := range []struct {
+		name, status, vpn string
+		want              bool
+	}{
+		{"no VPN yet", local, `{"state":"held","heldReason":"noVpnYet"}`, true},
+		{"the VPN was removed", local, `{"state":"held","heldReason":"vpnRemoved"}`, true},
+		{"the saved VPN can't be used", local, `{"state":"held","heldReason":"vpnUnusable"}`, false},
+		{"held for an unknown reason", local, `{"state":"held"}`, false},
+		{"not held", local, `{"state":"none"}`, false},
+		{"not kept on this computer", notLocal, `{"state":"held","heldReason":"noVpnYet"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var started atomic.Int32
+			mux := http.NewServeMux()
+			answer := func(body string) http.HandlerFunc {
+				return func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) }
+			}
+			mux.HandleFunc("GET /api/v1/system/status", answer(tc.status))
+			mux.HandleFunc("GET /api/v1/vpn", answer(tc.vpn))
+			mux.HandleFunc("POST /api/v1/vpn/start-without", func(w http.ResponseWriter, _ *http.Request) {
+				started.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+
+			got, err := newUmbraClient(srv.URL, "").releaseHold(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want || (started.Load() == 1) != tc.want {
+				t.Errorf("released = %v, start-without called %d times; want released = %v", got, started.Load(), tc.want)
+			}
+		})
 	}
 }

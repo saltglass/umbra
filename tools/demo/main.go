@@ -21,6 +21,11 @@
 // wins) so it needn't show in the process list; the demo then sends it in the
 // X-Umbra-Launch-Token header of every request to Umbra. It is never printed
 // or logged.
+//
+// Such a helper holds every torrent until a VPN is added or someone chooses
+// to start without one. The demo makes that choice, but only if Umbra says
+// it is kept on this computer (UMBRA_LOOPBACK_ONLY); otherwise the torrents
+// stay held.
 package main
 
 import (
@@ -151,6 +156,14 @@ func runSwarm(ctx context.Context, logger *slog.Logger, api, token, dir, readOnl
 		if err := firstSettings(ctx, um); err != nil {
 			return err
 		}
+	}
+
+	released, err := um.releaseHold(ctx)
+	if err != nil {
+		return fmt.Errorf("starting without a VPN: %w", err)
+	}
+	if released {
+		logger.Info("Umbra was waiting for a VPN; started without one, since it is kept on this computer")
 	}
 
 	added := 0
