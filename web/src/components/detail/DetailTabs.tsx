@@ -8,6 +8,7 @@ import {
   Download,
   File,
   Folder,
+  FolderOpen,
   Lock,
   LockOpen,
   Pencil,
@@ -32,6 +33,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { download, fileDataHref, useFileDownloads } from "@/hooks/download";
+import { showInFolder } from "@/hooks/files";
 import {
   errorText,
   type FilePriority,
@@ -43,6 +45,7 @@ import {
 import { bytes, dash, eta, percent, speed } from "@/lib/format";
 import type { Torrent } from "@/lib/torrents";
 import { cn } from "@/lib/utils";
+import { platform } from "@/platform";
 
 type TrackerList = components["schemas"]["TrackerList"];
 type TorrentFile = components["schemas"]["TorrentFile"];
@@ -583,7 +586,10 @@ export function FilesTab({
   compact?: boolean;
 }) {
   const set = useSetFilePriorities(t.hash);
-  const downloads = useFileDownloads();
+  const shell = !!platform().shell;
+  // Each file's last column: "Save to this computer", or in the app, where
+  // the files are here already, "Show in folder".
+  const downloads = useFileDownloads() || shell;
   const nodes = useMemo(() => tree(files ?? []), [files]);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   if (!files) return <p className="m-0 py-6 text-center text-fg-3">Loading…</p>;
@@ -699,7 +705,7 @@ export function FilesTab({
         ...(downloads
           ? [
               <span key="g" className="sr-only">
-                Save to this computer
+                {shell ? "Show in folder" : "Save to this computer"}
               </span>,
             ]
           : []),
@@ -776,14 +782,28 @@ export function FilesTab({
   );
 }
 
-/** A file's or folder's size, progress, ticks and priority, from its files. */
 /**
- * A complete file's button to save it to this computer (M10); nothing for
+ * In the app, a file's button to show it in the file manager. In a browser,
+ * a complete file's button to save it to this computer (M10); nothing for
  * a folder or a file not all there yet.
  */
 function FileDownload({ hash, n, compact }: { hash: string; n: Node; compact?: boolean }) {
   const f = n.file;
-  if (!f || f.done < f.size) return compact ? <span className="w-11 flex-none" /> : null;
+  if (f && f.done > 0 && platform().shell)
+    return (
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={`Show ${n.name} in its folder`}
+        title="Show in folder"
+        onClick={() => void showInFolder(hash, f.index)}
+        className="size-7 flex-none"
+      >
+        <FolderOpen className="size-4" aria-hidden="true" />
+      </Button>
+    );
+  if (!f || f.done < f.size || platform().shell)
+    return compact ? <span className="w-11 flex-none" /> : null;
   return (
     <Button
       variant="ghost"
@@ -798,6 +818,7 @@ function FileDownload({ hash, n, compact }: { hash: string; n: Node; compact?: b
   );
 }
 
+/** A file's or folder's size, progress, ticks and priority, from its files. */
 function summary(n: Node) {
   const fs = filesIn(n);
   const size = fs.reduce((s, f) => s + f.size, 0);

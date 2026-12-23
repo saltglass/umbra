@@ -21,6 +21,7 @@ import { errorText } from "@/hooks/torrents";
 import { bytes } from "@/lib/format";
 import { states } from "@/lib/torrents";
 import { cn } from "@/lib/utils";
+import { platform } from "@/platform";
 import { TagInput } from "./TagInput";
 
 type Preview = components["schemas"]["TorrentPreview"];
@@ -734,7 +735,13 @@ function MagnetHandlerOffer() {
       return false;
     }
   });
-  if (done || !("registerProtocolHandler" in navigator) || !window.isSecureContext) return null;
+  if (
+    done ||
+    !platform().browserOffers ||
+    !("registerProtocolHandler" in navigator) ||
+    !window.isSecureContext
+  )
+    return null;
   return (
     <button
       type="button"

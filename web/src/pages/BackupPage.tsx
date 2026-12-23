@@ -4,13 +4,10 @@ import { api, unwrap } from "@/api/client";
 import { Row, Section, SettingsPage } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
+import { offeredName } from "@/hooks/files";
 import { errorText } from "@/hooks/torrents";
-
-/** The name the server offers the file under, from Content-Disposition. */
-function offeredName(res: Response): string {
-  const m = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "");
-  return m?.[1] ?? "umbra-backup.tar.gz";
-}
+import { platform } from "@/platform";
+import { ShellError } from "@/platform/shell";
 
 /** Hands the browser a file to save. */
 function save(blob: Blob, name: string) {
@@ -36,17 +33,22 @@ export function BackupPage() {
       const p = api.GET("/system/backup", { parseAs: "blob" });
       const { response } = await p;
       const blob = await unwrap(p);
-      save(blob as Blob, offeredName(response));
-      return offeredName(response);
+      const name = offeredName(response, "umbra-backup.tar.gz");
+      const { shell } = platform();
+      // In the app: where it went, or nothing if the person cancelled.
+      if (shell) return shell.save([{ name, blob: blob as Blob }]);
+      save(blob as Blob, name);
+      return name;
     },
   });
+  const shell = !!platform().shell;
   return (
     <SettingsPage
       title="Backup"
       lead="A copy of Umbra's settings and torrent list, to put back if its data folder is ever lost. Your downloaded files aren't in it."
     >
       <Section
-        title="Download a backup"
+        title={shell ? "Save a backup" : "Download a backup"}
         description="The settings, accounts and app password, the categories, and every torrent with its folder, tags, limits and how much of it is already downloaded."
       >
         <Row
@@ -54,18 +56,20 @@ export function BackupPage() {
           help={
             backup.isError ? (
               <span role="alert" className="text-bad">
-                {errorText(backup.error)}
+                {backup.error instanceof ShellError
+                  ? backup.error.message
+                  : errorText(backup.error)}
               </span>
-            ) : backup.isSuccess ? (
+            ) : backup.data ? (
               <span role="status">Saved as {backup.data}.</span>
             ) : (
-              "Makes one file, a few MB for most libraries, and saves it from your browser."
+              `Makes one file, a few MB for most libraries, and ${shell ? "saves it where you choose" : "saves it from your browser"}.`
             )
           }
         >
           <Button variant="primary" disabled={backup.isPending} onClick={() => backup.mutate()}>
             <Download aria-hidden="true" />
-            {backup.isPending ? "Making it…" : "Download"}
+            {backup.isPending ? "Making it…" : shell ? "Save" : "Download"}
           </Button>
         </Row>
         <div className="border-t border-border px-[18px] py-[13px]">

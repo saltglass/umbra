@@ -244,3 +244,57 @@ func TestDownloadingFilesThroughTheAPI(t *testing.T) {
 		t.Errorf("logged %d downloads: %+v", len(got), got)
 	}
 }
+
+// Where a torrent is on disk, for the desktop apps' "Show in folder".
+func TestWhereATorrentIs(t *testing.T) {
+	e := newEnv(t)
+	e.do(t, "POST", "/auth/setup", `{"username":"dan","password":"a-good-password"}`, nil)
+	var top folderListing
+	e.do(t, "GET", "/folders", "", &top)
+	album := filepath.Join(top.Entries[0].Path, "Album")
+	if err := os.MkdirAll(album, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"01.flac", "02.flac"} {
+		if err := os.WriteFile(filepath.Join(album, name), []byte("music "+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hash := e.seed(t, album)
+	// Downloads turned off don't matter: nothing is sent.
+	var got struct{ Path, Code, Message string }
+	ask := func(query string, status int) string {
+		t.Helper()
+		got.Path, got.Code, got.Message = "", "", ""
+		if c := e.do(t, "GET", "/torrents/"+hash+"/location"+query, "", &got); c != status {
+			t.Fatalf("location%s: %d %+v", query, c, got)
+		}
+		return got.Path
+	}
+	if p := ask("", 200); p != album {
+		t.Errorf("the torrent: %q", p)
+	}
+	if p := ask("?file=1", 200); p != filepath.Join(album, "02.flac") {
+		t.Errorf("a file: %q", p)
+	}
+	ask("?file=2", 404)
+	if err := os.Remove(filepath.Join(album, "02.flac")); err != nil {
+		t.Fatal(err)
+	}
+	ask("?file=1", 409)
+	if !strings.Contains(got.Message, "missing from the disk") {
+		t.Errorf("a missing file: %q", got.Message)
+	}
+	if c := e.do(t, "GET", "/torrents/"+strings.Repeat("a", 40)+"/location", "", nil); c != 404 {
+		t.Errorf("no such torrent: %d", c)
+	}
+	// Only signed in.
+	resp, err := http.Get(e.srv.URL + "/api/v1/torrents/" + hash + "/location")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 401 {
+		t.Errorf("signed out: %d", resp.StatusCode)
+	}
+}

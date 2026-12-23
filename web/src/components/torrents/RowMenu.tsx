@@ -9,6 +9,7 @@ import {
   Download,
   File,
   Folder,
+  FolderOpen,
   Gauge,
   Hash,
   ListOrdered,
@@ -45,9 +46,11 @@ import {
 } from "@/components/ui/menu";
 import { useActions } from "@/hooks/actions";
 import { download, torrentDataHref, useFileDownloads } from "@/hooks/download";
+import { saveFrom, showInFolder } from "@/hooks/files";
 import { errorText, useTorrentAction } from "@/hooks/torrents";
 import type { Torrent } from "@/lib/torrents";
 import { urlBase } from "@/lib/utils";
+import { platform } from "@/platform";
 
 /** What the menus need: the torrents, the names to offer, the dialogs. */
 type MenuProps = {
@@ -177,9 +180,14 @@ function MenuItems({
     return links.join("\n");
   };
   const exportFile = () => {
-    for (const h of hashes) {
+    const hrefs = hashes.map((h) => `${urlBase()}/api/v1/torrents/${h}/file`);
+    if (platform().shell) {
+      void saveFrom(hrefs, "export.torrent");
+      return;
+    }
+    for (const href of hrefs) {
       const a = document.createElement("a");
-      a.href = `${urlBase()}/api/v1/torrents/${h}/file`;
+      a.href = href;
       a.download = "";
       a.click();
     }
@@ -311,14 +319,24 @@ function MenuItems({
         <Upload aria-hidden="true" />
         Export .torrent
       </K.Item>
-      {downloads && (
+      {platform().shell ? (
         <K.Item
-          onSelect={() => one && void download(torrentDataHref(one.hash))}
-          disabled={!one || !savable(one)}
+          onSelect={() => one && void showInFolder(one.hash)}
+          disabled={!one || one.state === "fetchingDetails"}
         >
-          <Download aria-hidden="true" />
-          Save to this computer
+          <FolderOpen aria-hidden="true" />
+          Show in folder
         </K.Item>
+      ) : (
+        downloads && (
+          <K.Item
+            onSelect={() => one && void download(torrentDataHref(one.hash))}
+            disabled={!one || !savable(one)}
+          >
+            <Download aria-hidden="true" />
+            Save to this computer
+          </K.Item>
+        )
       )}
     </>
   );

@@ -94,6 +94,35 @@ func (e *Engine) TorrentForDownload(hash string) (Download, error) {
 	return d, nil
 }
 
+// Location is where a torrent is on disk, for showing it in the computer's
+// file manager (the desktop apps): its folder or its one file, or with
+// index, that file of it. It needn't be complete, only there. The path is
+// the torrent's own, never one from the request.
+func (e *Engine) Location(hash string, index *int) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	en, err := e.downloadableLocked(hash)
+	if err != nil {
+		return "", err
+	}
+	name := en.info.BestName()
+	if index != nil {
+		names := fileList(en.info)
+		if *index < 0 || *index >= len(names) {
+			return "", fmt.Errorf("%w: file %d", ErrNoSuchFile, *index)
+		}
+		name = names[*index].Name
+	}
+	p, ok := inside(en.rec.SavePath, name)
+	if !ok {
+		return "", fmt.Errorf("%s isn't inside the torrent's folder", name)
+	}
+	if _, err := os.Lstat(p); err != nil {
+		return "", missingFile(name, err)
+	}
+	return p, nil
+}
+
 // ErrNoSuchFile is a file number the torrent doesn't have.
 var ErrNoSuchFile = errors.New("the torrent has no such file")
 

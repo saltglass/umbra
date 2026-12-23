@@ -1311,6 +1311,12 @@ type TorrentLimits struct {
 	Own OwnLimits `json:"own"`
 }
 
+// TorrentLocation defines model for TorrentLocation.
+type TorrentLocation struct {
+	// Path A full path on the computer running Umbra.
+	Path string `json:"path"`
+}
+
 // TorrentPreview defines model for TorrentPreview.
 type TorrentPreview struct {
 	// DetailsKnown The files and size are known (false for a magnet link).
@@ -1735,6 +1741,12 @@ type DownloadTorrentFileParams struct {
 	Check *bool `form:"check,omitempty" json:"check,omitempty"`
 }
 
+// GetTorrentLocationParams defines parameters for GetTorrentLocation.
+type GetTorrentLocationParams struct {
+	// File A file's index in the torrent's file order.
+	File *int `form:"file,omitempty" json:"file,omitempty"`
+}
+
 // UploadChunkParams defines parameters for UploadChunk.
 type UploadChunkParams struct {
 	// Offset The byte of the file the chunk starts at.
@@ -2043,6 +2055,9 @@ type ServerInterface interface {
 	// GetTorrentLimits A torrent's own limits, and the ones in force
 	// (GET /torrents/{hash}/limits)
 	GetTorrentLimits(w http.ResponseWriter, r *http.Request, hash Hash)
+	// GetTorrentLocation Where a torrent, or one file of it, is on disk
+	// (GET /torrents/{hash}/location)
+	GetTorrentLocation(w http.ResponseWriter, r *http.Request, hash Hash, params GetTorrentLocationParams)
 	// GetTorrentMagnet The torrent's magnet link, for "Copy magnet link"
 	// (GET /torrents/{hash}/magnet)
 	GetTorrentMagnet(w http.ResponseWriter, r *http.Request, hash Hash)
@@ -2459,6 +2474,12 @@ func (_ Unimplemented) DownloadTorrentFile(w http.ResponseWriter, r *http.Reques
 // GetTorrentLimits A torrent's own limits, and the ones in force
 // (GET /torrents/{hash}/limits)
 func (_ Unimplemented) GetTorrentLimits(w http.ResponseWriter, r *http.Request, hash Hash) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetTorrentLocation Where a torrent, or one file of it, is on disk
+// (GET /torrents/{hash}/location)
+func (_ Unimplemented) GetTorrentLocation(w http.ResponseWriter, r *http.Request, hash Hash, params GetTorrentLocationParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3823,6 +3844,48 @@ func (siw *ServerInterfaceWrapper) GetTorrentLimits(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// GetTorrentLocation operation middleware
+func (siw *ServerInterfaceWrapper) GetTorrentLocation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "hash" -------------
+	var hash Hash
+
+	err = runtime.BindStyledParameterWithOptions("simple", "hash", chi.URLParam(r, "hash"), &hash, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hash", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTorrentLocationParams
+
+	// ------------- Optional query parameter "file" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "file", r.URL.Query(), &params.File, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "file"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "file", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTorrentLocation(w, r, hash, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetTorrentMagnet operation middleware
 func (siw *ServerInterfaceWrapper) GetTorrentMagnet(w http.ResponseWriter, r *http.Request) {
 
@@ -4538,6 +4601,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/torrents/{hash}/data", wrapper.DownloadTorrentData)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/torrents/{hash}/location", wrapper.GetTorrentLocation)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/torrents/{hash}/files/{index}/data", wrapper.DownloadTorrentFile)

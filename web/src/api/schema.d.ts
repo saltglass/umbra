@@ -1051,6 +1051,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/torrents/{hash}/location": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where a torrent, or one file of it, is on disk
+         * @description For the desktop apps' "Show in folder", where Umbra runs on the
+         *     person's own computer. The torrent's folder (or its one file), or
+         *     with `file`, that file, finished or not. A full path on the
+         *     computer running Umbra; nothing is sent.
+         */
+        get: operations["getTorrentLocation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/torrents/{hash}/files/{index}/data": {
         parameters: {
             query?: never;
@@ -2129,6 +2152,10 @@ export interface components {
             /** @description The public IP peers see, when the VPN is connected. */
             vpnIp?: string;
             engineProblem?: components["schemas"]["EngineProblem"];
+        };
+        TorrentLocation: {
+            /** @description A full path on the computer running Umbra. */
+            path: string;
         };
         FolderListing: {
             /** @description The folder listed; empty for the list of folders. */
@@ -4055,6 +4082,52 @@ export interface operations {
             403: components["responses"]["DownloadsOff"];
             404: components["responses"]["TorrentNotFound"];
             409: components["responses"]["NotDownloadable"];
+            503: components["responses"]["EngineDown"];
+        };
+    };
+    getTorrentLocation: {
+        parameters: {
+            query?: {
+                /** @description A file's index in the torrent's file order. */
+                file?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The torrent's info hash (40 hex characters). */
+                hash: components["parameters"]["Hash"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It's there. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TorrentLocation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description No such torrent, or no file with that index. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description It isn't on the disk now (not started, moving, missing); the message says why. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             503: components["responses"]["EngineDown"];
         };
     };

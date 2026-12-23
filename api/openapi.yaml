@@ -1310,6 +1310,42 @@ paths:
         "409": { $ref: "#/components/responses/NotDownloadable" }
         "503": { $ref: "#/components/responses/EngineDown" }
 
+  /torrents/{hash}/location:
+    get:
+      tags: [torrents]
+      operationId: getTorrentLocation
+      summary: Where a torrent, or one file of it, is on disk
+      description: |
+        For the desktop apps' "Show in folder", where Umbra runs on the
+        person's own computer. The torrent's folder (or its one file), or
+        with `file`, that file, finished or not. A full path on the
+        computer running Umbra; nothing is sent.
+      parameters:
+        - $ref: "#/components/parameters/Hash"
+        - name: file
+          in: query
+          required: false
+          description: A file's index in the torrent's file order.
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: It's there.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TorrentLocation" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No such torrent, or no file with that index.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: It isn't on the disk now (not started, moving, missing); the message says why.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/EngineDown" }
+
   /torrents/{hash}/files/{index}/data:
     get:
       tags: [torrents]
@@ -3044,6 +3080,12 @@ components:
           type: string
           description: The public IP peers see, when the VPN is connected.
         engineProblem: { $ref: "#/components/schemas/EngineProblem" }
+
+    TorrentLocation:
+      type: object
+      required: [path]
+      properties:
+        path: { type: string, description: "A full path on the computer running Umbra." }
 
     FolderListing:
       type: object

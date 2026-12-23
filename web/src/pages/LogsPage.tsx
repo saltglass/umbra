@@ -13,7 +13,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { saveFrom } from "@/hooks/files";
 import { cn, urlBase } from "@/lib/utils";
+import { platform } from "@/platform";
 
 type Entry = components["schemas"]["LogEntry"];
 type Level = Entry["level"];
@@ -109,7 +111,7 @@ export function LogsPage() {
     if (follow && entries.length) v.scrollToIndex(entries.length - 1, { align: "end" });
   }, [follow, entries.length, v]);
 
-  const download = new URLSearchParams(params as Record<string, string>).toString();
+  const href = `${urlBase()}/api/v1/logs/download?${new URLSearchParams(params as Record<string, string>)}`;
   return (
     <main className="flex min-w-0 flex-1 flex-col gap-3.5 px-4 pt-7 pb-5 sm:px-10">
       <div className="flex flex-wrap items-end gap-4">
@@ -119,16 +121,19 @@ export function LogsPage() {
           </div>
           <h1 className="m-0 font-display text-[24px] font-semibold tracking-[-0.015em]">Logs</h1>
         </div>
-        <Button asChild>
-          <a
-            href={`${urlBase()}/api/v1/logs/download?${download}`}
-            download
-            className="no-underline"
-          >
+        {platform().shell ? (
+          <Button onClick={() => void saveFrom([href], "umbra.log")}>
             <Download aria-hidden="true" />
-            Download
-          </a>
-        </Button>
+            Save
+          </Button>
+        ) : (
+          <Button asChild>
+            <a href={href} download className="no-underline">
+              <Download aria-hidden="true" />
+              Download
+            </a>
+          </Button>
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-2.5">
         <fieldset className="m-0 flex gap-1 rounded-md border border-border-2 bg-panel-2 p-[3px]">

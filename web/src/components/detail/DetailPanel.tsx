@@ -1,5 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, CircleCheck, Copy, Layers, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  CircleCheck,
+  Copy,
+  FolderOpen,
+  Layers,
+  Trash2,
+} from "lucide-react";
 import { type ReactNode, type PointerEvent as ReactPointerEvent, useState } from "react";
 import { toast } from "sonner";
 import type { components } from "@/api/schema";
@@ -7,10 +15,12 @@ import { Badge, Tag } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { showInFolder } from "@/hooks/files";
 import { filesQuery, limitsQuery, trackersQuery, useTorrentAction } from "@/hooks/torrents";
 import { bytes, dash, eta, longDate, percent, ratio, speed } from "@/lib/format";
 import { connected, noteOf, states, swarmTotal, type Torrent } from "@/lib/torrents";
 import { cn } from "@/lib/utils";
+import { platform } from "@/platform";
 import { FilesTab, PeersTab, TrackersTab } from "./DetailTabs";
 
 /**
@@ -247,8 +257,22 @@ export function GeneralFacts({ t }: { t: Torrent }) {
   return (
     <dl className="m-0 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 xl:grid-cols-6">
       <Fact label="Save folder" wide>
-        <span className="font-mono text-xs" title={t.savePath}>
-          {t.savePath}
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate font-mono text-xs" title={t.savePath}>
+            {t.savePath}
+          </span>
+          {platform().shell && t.state !== "fetchingDetails" && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-5 flex-none"
+              aria-label="Show in folder"
+              title="Show in folder"
+              onClick={() => void showInFolder(t.hash)}
+            >
+              <FolderOpen className="!size-3.5" aria-hidden="true" />
+            </Button>
+          )}
         </span>
       </Fact>
       <Fact label="Added" figure>

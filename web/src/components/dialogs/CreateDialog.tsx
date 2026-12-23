@@ -43,9 +43,12 @@ import {
   useUploads,
 } from "@/hooks/creations";
 import { feed, useFeed } from "@/hooks/feed";
+import { choosePath, saveFrom } from "@/hooks/files";
 import { errorText } from "@/hooks/torrents";
 import { bytes, count } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { platform } from "@/platform";
+import { droppedPaths } from "@/platform/shell";
 import { TagInput } from "./TagInput";
 
 /**
@@ -56,6 +59,10 @@ import { TagInput } from "./TagInput";
  * dialog follows the work (the upload, then reading every file) and offers
  * the .torrent file; it can be closed meanwhile, and the status bar's note
  * opens it again.
+ *
+ * In the desktop app everything is on this computer, so there is only one
+ * source: a file or folder chosen or dropped is shared by its path, from
+ * where it is. A drop without a path (Windows) is copied in, as an upload.
  */
 export type CreateTarget = { jobKey?: string; creationId?: string };
 
@@ -75,6 +82,8 @@ export function CreateDialog({
   const [target, setTarget] = useState<CreateTarget | undefined>(follow);
   const [step, setStep] = useState<"source" | "details">("source");
   const [source, setSource] = useState<"server" | "upload">("server");
+  // The app: "server" is by path, "upload" a drop without one.
+  const shell = !!platform().shell;
   const [path, setPath] = useState<string>();
   const [picked, setPicked] = useState<Picked>();
   const [uploadCategory, setUploadCategory] = useState(noneCategory);
@@ -83,10 +92,7 @@ export function CreateDialog({
   if (target)
     return <Progress target={target} onClose={onClose} onAnother={() => setTarget(undefined)} />;
 
-  const name =
-    source === "server"
-      ? path?.split("/").filter(Boolean).pop()
-      : picked?.files[0]?.path.split("/")[0];
+  const name = source === "server" ? path && nameOf(path) : picked?.files[0]?.path.split("/")[0];
   const ready = source === "server" ? !!path : !!picked && !picked.problem;
 
   return (
@@ -96,20 +102,39 @@ export function CreateDialog({
           title="Create torrent"
           description={
             step === "source"
-              ? "Share a file or folder: one already on the server, or one from this computer."
+              ? shell
+                ? "Share a file or folder on this computer."
+                : "Share a file or folder: one already on the server, or one from this computer."
               : `Details for ${name}`
           }
         />
         {step === "source" ? (
           <>
-            <Tabs value={source} onValueChange={(v) => setSource(v as typeof source)}>
-              <TabsList className="px-5">
-                <TabsTrigger value="server">On the server</TabsTrigger>
-                <TabsTrigger value="upload">From this computer</TabsTrigger>
-              </TabsList>
-            </Tabs>
+            {!shell && (
+              <Tabs value={source} onValueChange={(v) => setSource(v as typeof source)}>
+                <TabsList className="px-5">
+                  <TabsTrigger value="server">On the server</TabsTrigger>
+                  <TabsTrigger value="upload">From this computer</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            )}
             <DialogBody className="pt-3.5">
-              {source === "server" ? (
+              {shell ? (
+                <AppPicker
+                  path={source === "server" ? path : undefined}
+                  onPath={(p) => {
+                    setSource("server");
+                    setPath(p);
+                  }}
+                  picked={source === "upload" ? picked : undefined}
+                  onPick={(p) => {
+                    setSource("upload");
+                    setPicked(p);
+                  }}
+                  start={folderOf(downloads, noneCategory)}
+                  folder={folderOf(downloads, uploadCategory)}
+                />
+              ) : source === "server" ? (
                 <FolderBrowser selected={path} onSelect={setPath} />
               ) : (
                 <UploadPicker
@@ -157,17 +182,27 @@ export function CreateDialog({
   );
 }
 
+/** The last part of a path, on any system (Windows' use backslashes). */
+function nameOf(path: string) {
+  return path.split(/[\\/]/).filter(Boolean).pop();
+}
+
 type Downloads = {
   folder?: string;
   defaultFolder?: string;
   categories: { name: string; folder?: string }[];
 };
 
+/** What follows folder in path, if path starts with it. */
+function after(path: string, folder: string) {
+  return path.startsWith(folder) ? path.slice(folder.length) : undefined;
+}
+
 /** The category whose own folder holds path, if one does (the longest match). */
 function categoryOf(d: Downloads | undefined, path: string | undefined) {
   if (!path) return undefined;
   const inside = (d?.categories ?? []).filter(
-    (c) => c.folder && path.startsWith(`${c.folder.replace(/\/+$/, "")}/`),
+    (c) => c.folder && /^[\\/]/.test(after(path, c.folder.replace(/[\\/]+$/, "")) ?? ""),
   );
   inside.sort((a, b) => (b.folder?.length ?? 0) - (a.folder?.length ?? 0));
   return inside[0]?.name;
@@ -353,6 +388,113 @@ async function walk(entry: FileSystemEntry, prefix = ""): Promise<PickedFile[]> 
   return out;
 }
 
+/** Everything dropped. Called during the drop: the list is gone after it. */
+async function dropped(e: React.DragEvent): Promise<PickedFile[]> {
+  const entries = [...e.dataTransfer.items]
+    .map((it) => it.webkitGetAsEntry?.())
+    .filter((x): x is FileSystemEntry => !!x);
+  const files: PickedFile[] = [];
+  for (const en of entries) files.push(...(await walk(en)));
+  return files;
+}
+
+/** The desktop app's one source: something on this computer, by its path. */
+function AppPicker({
+  path,
+  onPath,
+  picked,
+  onPick,
+  start,
+  folder,
+}: {
+  path?: string;
+  onPath: (p: string) => void;
+  picked?: Picked;
+  onPick: (p: Picked) => void;
+  /** Where the system's window opens. */
+  start?: string;
+  /** Where a drop without a path is copied to. */
+  folder?: string;
+}) {
+  const [problem, setProblem] = useState<string>();
+  const [reading, setReading] = useState(false);
+  const choose = async (what: "file" | "folder") => {
+    const p = await choosePath(what, start);
+    if (!p) return;
+    setProblem(undefined);
+    onPath(p);
+  };
+  const onDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setProblem(undefined);
+    const [first, ...more] = droppedPaths(e);
+    if (more.length > 0) {
+      setProblem("Choose one file, or one folder with everything in it.");
+      return;
+    }
+    if (first) {
+      onPath(first);
+      return;
+    }
+    const files = dropped(e);
+    setReading(true);
+    try {
+      onPick(pick(await files));
+    } finally {
+      setReading(false);
+    }
+  };
+  const wrong = problem ?? picked?.problem;
+  const name = path ? nameOf(path) : picked?.files[0]?.path.split("/")[0];
+  return (
+    <div className="flex flex-col gap-3.5">
+      <fieldset
+        aria-label="Drop a file or a folder"
+        data-takes-paths=""
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => void onDrop(e)}
+        className="m-0 flex min-w-0 flex-col items-center justify-center gap-3 rounded-md border-[1.5px] border-dashed border-border-2 bg-panel-2 px-4 py-6 text-center text-fg-2"
+      >
+        {reading ? (
+          <Spinner label="Reading the folder" />
+        ) : (
+          <Upload className="size-5" aria-hidden="true" />
+        )}
+        <span>
+          <b className="text-fg">Drop a file or a folder here</b>
+          <br />
+          or choose one:
+        </span>
+        <span className="flex flex-wrap justify-center gap-2">
+          <Button onClick={() => void choose("file")}>
+            <FileIcon aria-hidden="true" />A file
+          </Button>
+          <Button onClick={() => void choose("folder")}>
+            <FolderUp aria-hidden="true" />A folder
+          </Button>
+        </span>
+      </fieldset>
+      {wrong ? (
+        <Notice tone="bad">{wrong}</Notice>
+      ) : (
+        name && (
+          <Card className="px-3.5 py-3">
+            <span className="block truncate font-semibold">{name}</span>
+            <span className="block text-[12.5px] break-all text-fg-2">
+              {path ?? `It will be copied into ${folder ?? "the download folder"}.`}
+            </span>
+          </Card>
+        )
+      )}
+      <p className="m-0 text-xs text-fg-3">
+        {path || !picked
+          ? "Umbra seeds it from where it is: don't move or change it afterwards. Hidden files are left out."
+          : "To share it from where it is, without copying, use the buttons instead."}
+      </p>
+    </div>
+  );
+}
+
 function UploadPicker({
   picked,
   onPick,
@@ -388,14 +530,10 @@ function UploadPicker({
 
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault();
-    const entries = [...e.dataTransfer.items]
-      .map((it) => it.webkitGetAsEntry?.())
-      .filter((x): x is FileSystemEntry => !!x);
+    const files = dropped(e);
     setReading(true);
     try {
-      const files: PickedFile[] = [];
-      for (const en of entries) files.push(...(await walk(en)));
-      onPick(pick(files));
+      onPick(pick(await files));
     } finally {
       setReading(false);
     }
@@ -941,14 +1079,24 @@ function Progress({
           )}
           {(done || failed) && <Button onClick={onAnother}>Create another</Button>}
           <span className="flex-1" />
-          {done && c && (
-            <Button variant="primary" asChild>
-              <a href={torrentFileHref(c.id)} download>
+          {done &&
+            c &&
+            (platform().shell ? (
+              <Button
+                variant="primary"
+                onClick={() => void saveFrom([torrentFileHref(c.id)], "made.torrent")}
+              >
                 <Download aria-hidden="true" />
-                Download .torrent
-              </a>
-            </Button>
-          )}
+                Save .torrent
+              </Button>
+            ) : (
+              <Button variant="primary" asChild>
+                <a href={torrentFileHref(c.id)} download>
+                  <Download aria-hidden="true" />
+                  Download .torrent
+                </a>
+              </Button>
+            ))}
           <Button variant={done ? "default" : "primary"} onClick={onClose}>
             {done || failed ? "Done" : "Close"}
           </Button>

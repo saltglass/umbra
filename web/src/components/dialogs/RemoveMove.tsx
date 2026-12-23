@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { api, RequestError, unwrap } from "@/api/client";
+import { Browse } from "@/components/settings/Browse";
 import { downloadsQuery } from "@/components/shell/Toolbar";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +19,7 @@ import { RadioGroup, RadioOption } from "@/components/ui/radio-group";
 import { errorText } from "@/hooks/torrents";
 import { bytes } from "@/lib/format";
 import { removeWording, type Torrent } from "@/lib/torrents";
+import { platform } from "@/platform";
 
 /** "a, b and 1 more." */
 function names(ts: Torrent[]): string {
@@ -142,17 +144,20 @@ export function MoveDialog({ torrents, onClose }: { torrents: Torrent[]; onClose
               id="move-folder"
               label="Move the files to"
               error={error}
-              help="A full path on the server. Files there already are never overwritten; a finished torrent keeps seeding while it moves."
+              help={`${platform().shell ? "" : "A full path on the server. "}Files there already are never overwritten; a finished torrent keeps seeding while it moves.`}
             >
-              <Input
-                id="move-folder"
-                value={folder}
-                onChange={(e) => setFolder(e.target.value)}
-                className="font-mono text-xs"
-                aria-invalid={!!error}
-                aria-describedby={error ? "move-folder-error" : "move-folder-help"}
-                autoFocus
-              />
+              <div className="flex gap-2">
+                <Input
+                  id="move-folder"
+                  value={folder}
+                  onChange={(e) => setFolder(e.target.value)}
+                  className="font-mono text-xs"
+                  aria-invalid={!!error}
+                  aria-describedby={error ? "move-folder-error" : "move-folder-help"}
+                  autoFocus
+                />
+                <Browse label="Choose the folder to move to" start={folder} onPick={setFolder} />
+              </div>
             </Field>
             {suggestions.length > 0 && (
               <div className="flex flex-wrap gap-1.5">

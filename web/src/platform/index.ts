@@ -1,4 +1,5 @@
 import type { AuthState } from "@/api/client";
+import { type Shell, tauriShell } from "./shell";
 
 /**
  * Where the page is running: a browser, or the window of a desktop app
@@ -17,10 +18,25 @@ export type Platform = {
   signIn: boolean;
   /** Ask about a VPN on a full screen while a new install is held for one. */
   firstLaunch: boolean;
+  /**
+   * Offer what a browser does for a page: its notifications, and opening
+   * magnet links here. The app will do both itself (umbra-desktop M2).
+   */
+  browserOffers: boolean;
+  /**
+   * The app's file windows and file manager; none in a browser. With it,
+   * the files are on this very computer: "Show in folder", not "Save".
+   */
+  shell?: Shell;
 };
 
-const browser: Platform = { signIn: true, firstLaunch: false };
-const desktop: Platform = { signIn: false, firstLaunch: true };
+const browser: Platform = { signIn: true, firstLaunch: false, browserOffers: true };
+const desktop: Platform = {
+  signIn: false,
+  firstLaunch: true,
+  browserOffers: false,
+  shell: tauriShell,
+};
 
 let current = browser;
 

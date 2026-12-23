@@ -91,6 +91,27 @@ func (h *Handlers) DownloadTorrentData(w http.ResponseWriter, r *http.Request, h
 	}
 }
 
+// GetTorrentLocation says where a torrent, or one file of it, is on disk.
+// Nothing is sent, so Settings → Security's switch for downloads doesn't
+// matter here: the list already shows each torrent's folder.
+func (h *Handlers) GetTorrentLocation(w http.ResponseWriter, r *http.Request, hash gen.Hash, params gen.GetTorrentLocationParams) {
+	e, ok := h.engineFor(w, r)
+	if !ok {
+		return
+	}
+	p, err := e.Location(hash, params.File)
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, gen.TorrentLocation{Path: p})
+	case errors.Is(err, engine.ErrNotFound):
+		writeTorrentNotFound(w)
+	case errors.Is(err, engine.ErrNoSuchFile):
+		writeError(w, http.StatusNotFound, "not_found", "The torrent has no file with that number.", nil)
+	default:
+		writeError(w, http.StatusConflict, "not_there", "Can't show it: "+err.Error()+".", nil)
+	}
+}
+
 // sendFile sends one file from disk, with ranges.
 func (h *Handlers) sendFile(w http.ResponseWriter, r *http.Request, f engine.DownloadFile) {
 	file, err := os.Open(f.Path)

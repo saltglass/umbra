@@ -3,7 +3,9 @@ import { toast } from "sonner";
 import { api, RequestError, unwrap } from "@/api/client";
 import type { components } from "@/api/schema";
 import { urlBase } from "@/lib/utils";
+import { platform } from "@/platform";
 import { type Creation, feed } from "./feed";
+import { saveFrom } from "./files";
 import { errorText } from "./torrents";
 
 export type CreateTorrent = components["schemas"]["CreateTorrent"];
@@ -271,8 +273,11 @@ export function useCreationToasts(creations: Creation[] | undefined) {
       if (c.state === "done") {
         toast.success(c.seeding ? `Made ${c.name}, and it's seeding` : `Made ${c.name}`, {
           action: {
-            label: "Download .torrent",
-            onClick: () => window.location.assign(torrentFileHref(c.id)),
+            label: platform().shell ? "Save .torrent" : "Download .torrent",
+            onClick: () =>
+              platform().shell
+                ? void saveFrom([torrentFileHref(c.id)], "made.torrent")
+                : window.location.assign(torrentFileHref(c.id)),
           },
         });
       } else if (c.state === "failed") {

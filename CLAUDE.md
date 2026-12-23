@@ -77,7 +77,9 @@ See PLAN.md for the milestone order. In short:
   `umbra-desktop` (Windows and Linux: a Tauri shell showing this web
   page). Both run this server as a helper process. The *desktop mode* of
   the web page lives here (`web/src/platform/`: what differs in the app's
-  window; umbra-desktop M1, in progress); the shells don't.
+  window, and `shell.ts`, the three things it may ask the app for;
+  umbra-desktop M1, in progress); the shells don't. Tauri's package is only
+  ever loaded with `import()`, so a browser never gets it.
 
 ## Stack
 

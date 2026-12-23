@@ -1,5 +1,6 @@
 import { toast } from "sonner";
 import { bytes } from "@/lib/format";
+import { platform } from "@/platform";
 import type { Finished } from "./feed";
 
 /**
@@ -20,7 +21,8 @@ function asked(): boolean {
 
 export function downloadFinished(f: Finished) {
   const description = `${f.name} · ${bytes(f.size)}`;
-  const canNotify = typeof Notification !== "undefined" && window.isSecureContext;
+  const canNotify =
+    platform().browserOffers && typeof Notification !== "undefined" && window.isSecureContext;
   if (canNotify && Notification.permission === "granted" && document.hidden) {
     new Notification("Download finished", { body: description, tag: f.hash });
   }

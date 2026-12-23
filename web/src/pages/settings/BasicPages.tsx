@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, unwrap } from "@/api/client";
 import type { components } from "@/api/schema";
 import { CategoryLimitsDialog } from "@/components/dialogs/LimitsDialog";
+import { Browse } from "@/components/settings/Browse";
 import {
   NumberBox,
   Row,
@@ -17,6 +18,7 @@ import { downloadsQuery } from "@/components/shell/Toolbar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { platform } from "@/platform";
 
 type Downloads = components["schemas"]["DownloadsSettings"];
 type Queue = components["schemas"]["QueueSettings"];
@@ -43,7 +45,11 @@ export function DownloadsPage() {
     >
       <Section
         title="Folders"
-        description="Full paths on the server running Umbra (in Docker, as mounted in the container)."
+        description={
+          platform().shell
+            ? "Folders on this computer."
+            : "Full paths on the server running Umbra (in Docker, as mounted in the container)."
+        }
       >
         <Row
           label="Download folder"
@@ -59,6 +65,11 @@ export function DownloadsPage() {
             mono
             onCommit={(v) => g.save({ folder: v })}
             invalid={!!g.errors.folder}
+          />
+          <Browse
+            label="Choose the download folder"
+            start={d?.folder || d?.defaultFolder}
+            onPick={(v) => g.save({ folder: v })}
           />
         </Row>
         <Row
@@ -76,6 +87,11 @@ export function DownloadsPage() {
             onCommit={(v) => g.save({ incompleteFolder: v })}
             invalid={!!g.errors.incompleteFolder}
           />
+          <Browse
+            label="Choose the folder for unfinished downloads"
+            start={d?.incompleteFolder || d?.folder || d?.defaultFolder}
+            onPick={(v) => g.save({ incompleteFolder: v })}
+          />
         </Row>
         <Row
           label="Watch folder"
@@ -91,6 +107,11 @@ export function DownloadsPage() {
             mono
             onCommit={(v) => g.save({ watchFolder: v })}
             invalid={!!g.errors.watchFolder}
+          />
+          <Browse
+            label="Choose the watch folder"
+            start={d?.watchFolder || d?.folder || d?.defaultFolder}
+            onPick={(v) => g.save({ watchFolder: v })}
           />
         </Row>
         <Row
@@ -133,6 +154,11 @@ export function DownloadsPage() {
                     invalid={!!err}
                   />
                 </div>
+                <Browse
+                  label={`Choose the folder for ${c.name}`}
+                  start={c.folder || d?.folder || d?.defaultFolder}
+                  onPick={(v) => setCats(cats.map((x, j) => (j === i ? { ...x, folder: v } : x)))}
+                />
                 <Button
                   variant="ghost"
                   size="icon"
@@ -191,6 +217,11 @@ export function DownloadsPage() {
             onChange={(e) => setNewFolder(e.target.value)}
             placeholder="Its folder (empty: the download folder)"
             className="min-w-[200px] flex-1 font-mono text-xs"
+          />
+          <Browse
+            label="Choose the new category's folder"
+            start={d?.folder || d?.defaultFolder}
+            onPick={setNewFolder}
           />
           <Button type="submit" disabled={!newName.trim()}>
             <Plus aria-hidden="true" />
