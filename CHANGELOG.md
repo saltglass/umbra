@@ -14,6 +14,9 @@ What changed in each version of Umbra, newest first.
   the computer from where it is. The browser's right-click menu (except in
   text boxes) and its reload, print and back shortcuts are off. Nothing
   changes in a browser.
+- **Fixed: Create torrent said "Gone" after an upload.** A torrent made from
+  uploaded files was made and seeding, but the dialog said it wasn't being
+  made any more. It now shows the finished torrent and its .torrent file.
 - **Fixed: the top bar in a narrow window.** Speeds wrapped onto two lines
   and buttons were squashed below about 1000 pixels. Now the filter box
   gives way, then the VPN's address, then the name beside the logo.

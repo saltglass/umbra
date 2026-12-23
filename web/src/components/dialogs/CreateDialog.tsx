@@ -957,7 +957,9 @@ function Progress({
     queryFn: () => unwrap(api.GET("/creations")),
   });
   const job = target.jobKey ? jobs.find((j) => j.key === target.jobKey) : undefined;
-  const creationId = target.creationId ?? job?.creationId;
+  // Kept here, because the upload that says it is forgotten below.
+  const [followed, setFollowed] = useState(target.creationId);
+  const creationId = followed ?? job?.creationId;
   const list = creations ?? fetched;
   const c = creationId ? list?.find((x) => x.id === creationId) : undefined;
   const name = c?.name ?? job?.name ?? "";
@@ -975,10 +977,14 @@ function Progress({
     };
   }, [creationId]);
 
-  // Once the server is making it, the page needn't remember the upload.
+  // Once the torrent is made (or failed), the page needn't remember the
+  // upload; but only after this dialog has noted which torrent it became.
   useEffect(() => {
-    if (job && c && !busy(c)) uploads.forget(job.key);
-  }, [job, c]);
+    if (job?.creationId) setFollowed(job.creationId);
+  }, [job?.creationId]);
+  useEffect(() => {
+    if (job && c && c.id === followed && !busy(c)) uploads.forget(job.key);
+  }, [job, c, followed]);
 
   let title = "Creating the torrent";
   let line: React.ReactNode = null;

@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { uploads, workNote } from "@/hooks/creations";
-import type { Creation } from "@/hooks/feed";
+import { type Creation, feed } from "@/hooks/feed";
 import { badTracker, CreateDialog, pick, trackerTiers } from "./CreateDialog";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -314,5 +314,58 @@ describe("CreateDialog", () => {
     await user.type(await screen.findByLabelText(/Trackers/), "tracker.example.org");
     expect(screen.getByText(/isn't a tracker's address/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create torrent" })).toBeDisabled();
+  });
+});
+
+describe("following an upload to its torrent", () => {
+  it("shows the made torrent, not that it's gone, once the upload is forgotten", async () => {
+    vi.stubGlobal(
+      "EventSource",
+      class {
+        addEventListener() {}
+        close() {}
+      },
+    );
+    const upload = {
+      id: "up1",
+      name: "a.txt",
+      size: 3,
+      received: 0,
+      files: [{ path: "a.txt", size: 3, received: 0 }],
+    };
+    const making = {
+      id: "c1",
+      name: "a.txt",
+      path: "/d/a.txt",
+      state: "queued",
+      files: 1,
+      size: 3,
+      read: 0,
+      pieceLength: 16384,
+      pieces: 1,
+      private: false,
+      seeding: false,
+      started: new Date().toISOString(),
+    } as Creation;
+    let started = false;
+    fakeServer({
+      "GET /uploads": () => ({ status: 200, body: started ? [upload] : [] }),
+      "POST /uploads": () => {
+        started = true;
+        return { status: 201, body: upload };
+      },
+      "PUT /uploads/up1/files/0": () => ({ status: 200, body: { received: 3 } }),
+      "GET /creations": () => ({ status: 200, body: [] }),
+      "POST /creations": () => ({ status: 201, body: making }),
+    });
+    feed.setCreations([]); // the tests above share it
+    const jobKey = await uploads.start([{ path: "a.txt", file: file("a.txt", 3) }], "", {});
+    render(<CreateDialog follow={{ jobKey }} knownTags={[]} onClose={() => {}} />, { wrapper });
+    await waitFor(() => expect(feed.getState().creations).toHaveLength(1));
+    act(() => feed.setCreations([{ ...making, state: "done", seeding: true }]));
+    await waitFor(() => expect(uploads.getJobs()).toEqual([]));
+    expect(await screen.findByText("Torrent made")).toBeInTheDocument();
+    expect(screen.getByText(/seeding from/)).toBeInTheDocument();
+    expect(screen.queryByText(/isn't being made any more/)).toBeNull();
   });
 });
